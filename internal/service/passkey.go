@@ -15,6 +15,7 @@ import (
 	"time"
 
 	db2 "github.com/iautre/auth/internal/db"
+	"github.com/iautre/auth/internal/store"
 	"github.com/iautre/gowk"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -122,7 +123,7 @@ func (s *PasskeyService) DeleteCredential(ctx context.Context, userID, credentia
 		return false, gowk.NewError("invalid passkey credential")
 	}
 	deleted := false
-	err := withLockedUserCredentials(ctx, userID, func(queries *db2.Queries) error {
+	err := withLockedUserCredentials(ctx, userID, func(queries *store.Queries) error {
 		rows, err := queries.DeletePasskeyCredentialByUser(ctx, db2.DeletePasskeyCredentialByUserParams{
 			ID: credentialID, UserID: userID,
 		})

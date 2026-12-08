@@ -4,8 +4,8 @@ import (
 	"context"
 
 	db2 "github.com/iautre/auth/internal/db"
+	"github.com/iautre/auth/internal/store"
 	"github.com/iautre/auth/pkg/constant"
-	"github.com/iautre/gowk"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -19,33 +19,28 @@ const bootstrapAdminLockKey = int64(0x61757468_5F61646D)
 // 都是 DEFAULT，而配置第三方 provider、管理 OAuth2 client 都要求管理员，会形成死锁。
 // 这里让第一个出现的账号直接拿到 ADMIN，独立部署与作为库嵌入共用同一段逻辑。
 //
-// 判定放在带咨询锁的事务里：两个请求同时首建时，若各自读到「无管理员」就会双双提权，
-// 因此必须串行化。
+// 判定放在事务里：两个请求同时首建时，若各自读到「无管理员」就会双双提权，
+// 因此 PostgreSQL 侧额外加咨询锁串行化；SQLite 侧写事务本身排他，无需再加。
 func createUserWithBootstrapAdmin(ctx context.Context, params db2.CreateUserParams) (db2.AuthUser, error) {
-	tx, err := gowk.DB(ctx).Begin(ctx)
+	var user db2.AuthUser
+	err := store.WithTx(ctx, func(queries *store.Queries) error {
+		if err := queries.AdvisoryLock(ctx, bootstrapAdminLockKey); err != nil {
+			return err
+		}
+		hasAdmin, err := queries.HasAdminUser(ctx)
+		if err != nil {
+			return err
+		}
+		if !hasAdmin {
+			params.Group = pgtype.Text{String: constant.USER_GROUP_ADMIN, Valid: true}
+		}
+		user, err = queries.CreateUser(ctx, params)
+		if err != nil {
+			return friendlyUniqueViolation(err)
+		}
+		return nil
+	})
 	if err != nil {
-		return db2.AuthUser{}, err
-	}
-	defer tx.Rollback(ctx)
-
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", bootstrapAdminLockKey); err != nil {
-		return db2.AuthUser{}, err
-	}
-
-	queries := db2.New(tx)
-	hasAdmin, err := queries.HasAdminUser(ctx)
-	if err != nil {
-		return db2.AuthUser{}, err
-	}
-	if !hasAdmin {
-		params.Group = pgtype.Text{String: constant.USER_GROUP_ADMIN, Valid: true}
-	}
-
-	user, err := queries.CreateUser(ctx, params)
-	if err != nil {
-		return db2.AuthUser{}, friendlyUniqueViolation(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return db2.AuthUser{}, err
 	}
 	return user, nil

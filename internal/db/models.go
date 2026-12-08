@@ -173,6 +173,12 @@ type AuthPasskeyCredential struct {
 	Updated         pgtype.Timestamptz `json:"updated"`
 }
 
+type AuthSystemSetting struct {
+	Key     string             `json:"key"`
+	Value   string             `json:"value"`
+	Updated pgtype.Timestamptz `json:"updated"`
+}
+
 type AuthUser struct {
 	ID          int64              `json:"id"`
 	Phone       pgtype.Text        `json:"phone"`

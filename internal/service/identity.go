@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	db2 "github.com/iautre/auth/internal/db"
+	"github.com/iautre/auth/internal/store"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -61,7 +62,7 @@ func (s *IdentityService) Link(ctx context.Context, userID int64, provider, issu
 
 // Unlink 解绑第三方身份；解绑后必须还剩至少一种登录方式。
 func (s *IdentityService) Unlink(ctx context.Context, userID int64, provider string) error {
-	return withLockedUserCredentials(ctx, userID, func(queries *db2.Queries) error {
+	return withLockedUserCredentials(ctx, userID, func(queries *store.Queries) error {
 		deleted, err := queries.DeleteIdentityByUserProvider(ctx, db2.DeleteIdentityByUserProviderParams{
 			UserID:   userID,
 			Provider: provider,

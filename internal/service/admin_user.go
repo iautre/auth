@@ -5,8 +5,10 @@ import (
 	"strings"
 	"time"
 
+	db2 "github.com/iautre/auth/internal/db"
 	"github.com/iautre/auth/pkg/constant"
 	"github.com/iautre/gowk"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // AdminUser 是用户管理列表的一行。
@@ -31,47 +33,40 @@ func (u *UserService) ListUsers(ctx context.Context, query string, limit, offset
 	}
 	pattern := "%" + strings.TrimSpace(query) + "%"
 
-	const filter = ` COALESCE(email, '') ILIKE $1
-		OR COALESCE(phone, '') ILIKE $1
-		OR COALESCE(nickname, '') ILIKE $1 `
-
-	var total int64
-	if err := gowk.DB(ctx).QueryRow(ctx,
-		`SELECT count(*) FROM public.auth_user WHERE `+filter, pattern,
-	).Scan(&total); err != nil {
-		return nil, 0, err
+	queries := u.getQueries(ctx)
+	if queries == nil {
+		return nil, 0, gowk.NewError("database unavailable")
 	}
 
-	rows, err := gowk.DB(ctx).Query(ctx,
-		`SELECT id,
-		        COALESCE(email, ''),
-		        COALESCE(phone, ''),
-		        COALESCE(nickname, ''),
-		        COALESCE("group", $2),
-		        enabled,
-		        COALESCE(last_login_at, to_timestamp(0)),
-		        created
-		 FROM public.auth_user
-		 WHERE `+filter+`
-		 ORDER BY id DESC
-		 LIMIT $3 OFFSET $4`,
-		pattern, constant.USER_GROUP_DEFAULT, limit, offset,
-	)
+	total, err := queries.CountUsersAdmin(ctx, pattern)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
 
-	users := make([]AdminUser, 0, limit)
-	for rows.Next() {
-		var item AdminUser
-		if err := rows.Scan(&item.ID, &item.Email, &item.Phone, &item.Nickname,
-			&item.Group, &item.Enabled, &item.LastLoginAt, &item.Created); err != nil {
-			return nil, 0, err
-		}
-		users = append(users, item)
+	rows, err := queries.ListUsersAdmin(ctx, db2.ListUsersAdminParams{
+		Email:  pgtype.Text{String: pattern, Valid: true},
+		Group:  pgtype.Text{String: constant.USER_GROUP_DEFAULT, Valid: true},
+		Limit:  int32(limit),
+		Offset: int32(offset),
+	})
+	if err != nil {
+		return nil, 0, err
 	}
-	return users, total, rows.Err()
+
+	users := make([]AdminUser, 0, len(rows))
+	for _, row := range rows {
+		users = append(users, AdminUser{
+			ID:          row.ID,
+			Email:       row.Email,
+			Phone:       row.Phone,
+			Nickname:    row.Nickname,
+			Group:       row.Group.String,
+			Enabled:     row.Enabled,
+			LastLoginAt: row.LastLoginAt.Time,
+			Created:     row.Created.Time,
+		})
+	}
+	return users, total, nil
 }
 
 // UpdateUser 修改用户的启用状态与分组；传 nil 表示不改该项。
@@ -87,16 +82,30 @@ func (u *UserService) UpdateUser(ctx context.Context, id int64, enabled *bool, g
 		*group = normalized
 	}
 
-	tag, err := gowk.DB(ctx).Exec(ctx,
-		`UPDATE public.auth_user
-		 SET enabled = COALESCE($2, enabled),
-		     "group" = COALESCE($3, "group"),
-		     updated = now()
-		 WHERE id = $1`, id, enabled, group)
-	if err != nil {
-		return err
+	queries := u.getQueries(ctx)
+	if queries == nil {
+		return gowk.NewError("database unavailable")
 	}
-	if tag.RowsAffected() == 0 {
+
+	affected := int64(0)
+	if enabled != nil {
+		n, err := queries.UpdateUserEnabled(ctx, db2.UpdateUserEnabledParams{ID: id, Enabled: *enabled})
+		if err != nil {
+			return err
+		}
+		affected += n
+	}
+	if group != nil {
+		n, err := queries.UpdateUserGroup(ctx, db2.UpdateUserGroupParams{
+			ID:    id,
+			Group: pgtype.Text{String: *group, Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		affected += n
+	}
+	if affected == 0 {
 		return gowk.NewError("user not found")
 	}
 	return nil

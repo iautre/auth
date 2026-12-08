@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/iautre/auth/internal/config"
+	db2 "github.com/iautre/auth/internal/db"
+	"github.com/iautre/auth/internal/store"
 	"github.com/iautre/gowk"
 )
 
@@ -19,15 +21,11 @@ type SystemSettings struct {
 // RegistrationOpen 决定验证码登录遇到未注册账号时是否自动建号。
 // 数据库里有显式配置时以它为准，否则回退 AUTH_AUTO_REGISTER（默认开启）。
 func RegistrationOpen(ctx context.Context) bool {
-	pool := gowk.DB(ctx)
-	if pool == nil {
+	queries := store.From(ctx)
+	if queries == nil {
 		return config.AutoRegister()
 	}
-	var value string
-	err := pool.QueryRow(ctx,
-		`SELECT value FROM public.auth_system_setting WHERE key = $1`,
-		SettingRegistrationOpen,
-	).Scan(&value)
+	value, err := queries.GetSystemSetting(ctx, SettingRegistrationOpen)
 	if err != nil {
 		return config.AutoRegister()
 	}
@@ -44,13 +42,14 @@ func GetSystemSettings(ctx context.Context) SystemSettings {
 
 // UpdateSystemSettings 写入设置。用 upsert 保证重复保存不报主键冲突。
 func UpdateSystemSettings(ctx context.Context, settings SystemSettings) error {
-	_, err := gowk.DB(ctx).Exec(ctx,
-		`INSERT INTO public.auth_system_setting (key, value, updated)
-		 VALUES ($1, $2, now())
-		 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated = now()`,
-		SettingRegistrationOpen, formatSettingBool(settings.RegistrationOpen),
-	)
-	return err
+	queries := store.From(ctx)
+	if queries == nil {
+		return gowk.NewError("database unavailable")
+	}
+	return queries.UpsertSystemSetting(ctx, db2.UpsertSystemSettingParams{
+		Key:   SettingRegistrationOpen,
+		Value: formatSettingBool(settings.RegistrationOpen),
+	})
 }
 
 func formatSettingBool(open bool) string {

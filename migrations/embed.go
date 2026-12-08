@@ -14,6 +14,9 @@ import (
 //go:embed *.sql
 var FS embed.FS
 
+//go:embed sqlite/*.sql
+var SQLiteFS embed.FS
+
 const (
 	authMigrationMin = int64(1_000_001)
 	authMigrationMax = int64(1_999_999)
@@ -26,5 +29,7 @@ var registerOnce sync.Once
 func Register() {
 	registerOnce.Do(func() {
 		gowk.AddMigrations(FS, ".")
+		// SQLite 方言与 PostgreSQL 不通用，单独一套迁移来源；gowk 只会跑当前驱动对应的那套。
+		gowk.AddSQLiteMigrations(SQLiteFS, "sqlite")
 	})
 }

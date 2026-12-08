@@ -43,3 +43,36 @@ FOR UPDATE;
 SELECT EXISTS (
     SELECT 1 FROM public.auth_user WHERE upper("group") = 'ADMIN'
 ) AS has_admin;
+
+-- name: CountUsersAdmin :one
+SELECT count(*)
+FROM public.auth_user
+WHERE COALESCE(email, '') ILIKE $1
+   OR COALESCE(phone, '') ILIKE $1
+   OR COALESCE(nickname, '') ILIKE $1;
+
+-- name: ListUsersAdmin :many
+SELECT id,
+       COALESCE(email, '')    AS email,
+       COALESCE(phone, '')    AS phone,
+       COALESCE(nickname, '') AS nickname,
+       COALESCE("group", $2)  AS "group",
+       enabled,
+       COALESCE(last_login_at, to_timestamp(0)) AS last_login_at,
+       created
+FROM public.auth_user
+WHERE COALESCE(email, '') ILIKE $1
+   OR COALESCE(phone, '') ILIKE $1
+   OR COALESCE(nickname, '') ILIKE $1
+ORDER BY id DESC
+LIMIT $3 OFFSET $4;
+
+-- name: UpdateUserEnabled :execrows
+UPDATE public.auth_user
+SET enabled = $2, updated = now()
+WHERE id = $1;
+
+-- name: UpdateUserGroup :execrows
+UPDATE public.auth_user
+SET "group" = $2, updated = now()
+WHERE id = $1;

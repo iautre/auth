@@ -23,6 +23,7 @@ import (
 	"time"
 
 	db2 "github.com/iautre/auth/internal/db"
+	"github.com/iautre/auth/internal/store"
 	"github.com/iautre/auth/pkg/dto"
 	"github.com/iautre/gowk"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -31,9 +32,9 @@ import (
 // BaseService provides common database operations
 type BaseService struct{}
 
-// getQueries returns database queries instance
-func (s *BaseService) getQueries(ctx context.Context) *db2.Queries {
-	return db2.New(gowk.DB(ctx))
+// getQueries 按当前驱动返回数据访问入口（PostgreSQL / SQLite 由 gowk 配置决定）。
+func (s *BaseService) getQueries(ctx context.Context) *store.Queries {
+	return store.From(ctx)
 }
 
 type UserService struct {
@@ -123,7 +124,7 @@ type OAuth2Service struct {
 }
 
 // NewOAuth2Service creates a new OAuth2Service.
-// 真正的 *db2.Queries 通过 ctx 在每次调用时按需获取（BaseService.getQueries），
+// 真正的 *store.Queries 通过 ctx 在每次调用时按需获取（BaseService.getQueries），
 // 这里不缓存以避免 service 与请求 ctx 的生命周期错位。
 func NewOAuth2Service(_ context.Context) *OAuth2Service {
 	return &OAuth2Service{}
@@ -1023,7 +1024,7 @@ func (o *OIDCService) getRSAPrivateKey(ctx context.Context) (*rsa.PrivateKey, st
 }
 
 // createAndStoreJWK 生成新 RSA 密钥对并将公钥 n/e + PEM 私钥写入 auth_oidc_jwk。
-func (o *OIDCService) createAndStoreJWK(ctx context.Context, queries *db2.Queries) (*rsa.PrivateKey, string, error) {
+func (o *OIDCService) createAndStoreJWK(ctx context.Context, queries *store.Queries) (*rsa.PrivateKey, string, error) {
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to generate RSA key: %w", err)
@@ -1082,9 +1083,9 @@ func parseRSAPrivateKeyPEM(pemStr string) (*rsa.PrivateKey, error) {
 // GetJwks 从数据库读取 JWK，只暴露公钥字段（n/e），不暴露 private_key。
 // 使用调用方 ctx，确保查询能被请求级别的取消/超时正确传播。
 func (o *OIDCService) GetJwks(ctx context.Context) (*dto.OIDCJwksResponse, error) {
-	// 数据库不可用时 gowk.DB 返回 nil，db2.New(nil) 后续查询会空指针 panic。
+	// 数据库不可用时 store.From 返回 nil，后续查询会空指针 panic。
 	// 这里显式返回错误，让调用方回 503；返回空 keys 会让客户端误判"密钥集为空"。
-	if gowk.DB(ctx) == nil {
+	if store.From(ctx) == nil {
 		return nil, errors.New("database unavailable")
 	}
 	jwks, err := o.getQueries(ctx).GetActiveOIDCJwks(ctx)
@@ -1116,7 +1117,7 @@ func isValidPhone(phone string) bool {
 }
 
 // OAuth2ClientService handles OAuth2 client management.
-// 不缓存 *db2.Queries：每次调用通过 BaseService.getQueries(ctx) 按需取，
+// 不缓存 *store.Queries：每次调用通过 BaseService.getQueries(ctx) 按需取，
 // 这样零值实例（var s OAuth2ClientService）也能正常工作。
 type OAuth2ClientService struct {
 	BaseService

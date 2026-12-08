@@ -7,3 +7,8 @@ sqlc.yaml
 # pkg/proto 生成代码需入库：embed(client-only) → pkg/client → pkg/proto，供其他服务远程依赖。
 # internal/db 为 sqlc 生成代码，与 console 一致提交入库，供 auth 服务端构建与 module 发布。
 /bin/server
+
+# SQLite 默认数据目录（未配置 DATABASE_DSN 时 gowk 会在这里建库；测试也可能在包目录下生成）
+**/data/*.db
+**/data/*.db-shm
+**/data/*.db-wal

@@ -1,0 +1,50 @@
+version: "2"
+
+# SQLite 后端生成配置，与 sqlc.yaml（PostgreSQL）并存。
+# 用法：sqlc generate -f sqlc.sqlite.yaml
+#
+# overrides 的作用：让 SQLite 生成出来的可空字段也用 pgx 的 pgtype 类型，
+# 从而和 internal/db 的字段类型保持一致，适配层只做值换算而不是重新定义领域模型。
+# db_type 必须与 schema.sqlite.sql 里的声明完全一致（区分大小写）。
+sql:
+  - engine: "sqlite"
+    schema: "sql/schema.sqlite.sql"
+    queries: "sql/queries_sqlite"
+    gen:
+      go:
+        package: "dbsqlite"
+        out: "internal/dbsqlite"
+        sql_package: "database/sql"
+        emit_json_tags: true
+        emit_interface: false
+        emit_exact_table_names: true
+        emit_empty_slices: true
+        json_tags_case_style: "snake"
+        overrides:
+          - db_type: "TEXT"
+            nullable: true
+            go_type:
+              import: "github.com/jackc/pgx/v5/pgtype"
+              type: "Text"
+          # BOOLEAN 不做覆盖：pgtype.Bool 无法 Scan SQLite 返回的 int64，
+          # 交给生成 bool / sql.NullBool，适配层再转成 pgtype.Bool。
+          - db_type: "DATETIME"
+            nullable: true
+            go_type:
+              import: "github.com/jackc/pgx/v5/pgtype"
+              type: "Timestamptz"
+          - db_type: "DATETIME"
+            nullable: false
+            go_type:
+              import: "github.com/jackc/pgx/v5/pgtype"
+              type: "Timestamptz"
+          - db_type: "BIGINT"
+            nullable: true
+            go_type:
+              import: "github.com/jackc/pgx/v5/pgtype"
+              type: "Int8"
+          - db_type: "INTEGER"
+            nullable: true
+            go_type:
+              import: "github.com/jackc/pgx/v5/pgtype"
+              type: "Int4"

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	db2 "github.com/iautre/auth/internal/db"
+	"github.com/iautre/auth/internal/store"
 	"github.com/iautre/auth/pkg/util"
 	"github.com/iautre/gowk"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -116,7 +117,7 @@ func (s *OTPService) FinishEnrollment(ctx context.Context, userID int64, flowTok
 	if !otp.CheckCode(enrollment.Secret, code) {
 		return gowk.NewError("验证码不正确")
 	}
-	return withLockedUserCredentials(ctx, userID, func(queries *db2.Queries) error {
+	return withLockedUserCredentials(ctx, userID, func(queries *store.Queries) error {
 		rows, err := queries.ConsumeOtpEnrollment(ctx, db2.ConsumeOtpEnrollmentParams{Token: flowToken, UserID: userID})
 		if err != nil {
 			return err
@@ -138,7 +139,7 @@ func (s *OTPService) DeleteCredential(ctx context.Context, userID, credentialID 
 		return false, gowk.NewError("invalid OTP credential")
 	}
 	deleted := false
-	err := withLockedUserCredentials(ctx, userID, func(queries *db2.Queries) error {
+	err := withLockedUserCredentials(ctx, userID, func(queries *store.Queries) error {
 		rows, err := queries.DeleteOtpCredentialByUser(ctx, db2.DeleteOtpCredentialByUserParams{ID: credentialID, UserID: userID})
 		deleted = rows == 1
 		if err != nil || !deleted {
@@ -172,7 +173,7 @@ func (s *OTPService) ResetCredentials(ctx context.Context, userID int64) (string
 	if err != nil {
 		return "", fmt.Errorf("generate OTP secret: %w", err)
 	}
-	err = withLockedUserCredentials(ctx, userID, func(queries *db2.Queries) error {
+	err = withLockedUserCredentials(ctx, userID, func(queries *store.Queries) error {
 		if _, err := queries.DeleteAllOtpCredentialsByUser(ctx, userID); err != nil {
 			return err
 		}

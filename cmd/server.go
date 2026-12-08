@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"log"
 
 	"github.com/iautre/auth/internal/config"
@@ -14,10 +13,12 @@ func Run() {
 	// 此处无需再读取或设置。
 	r := gowk.New()
 
-	// Auth 的用户、OTP、passkey、OAuth2 client 与签名私钥全部依赖 PostgreSQL。
-	// DATABASE_ENABLED=false 时进程即使起来也只会一路报错，这里直接拒绝启动。
-	if gowk.DB(context.Background()) == nil {
-		log.Fatal("auth 需要 PostgreSQL：请配置 DATABASE_DSN 并保持 DATABASE_ENABLED=true")
+	// Auth 的用户、OTP、passkey、OAuth2 client 与签名私钥都落在数据库里，没有数据库无法服务。
+	// 具体后端由 gowk 按 DATABASE_DRIVER / DATABASE_DSN 决定：配置了 DSN 走 PostgreSQL，
+	// 未配置则回落到 SQLite（默认 ./data/sqlite.db）。
+	if !gowk.HasDatabase() {
+		log.Fatalf("auth 需要数据库：请配置 DATABASE_DSN（PostgreSQL）或设置 SQLITE_PATH（SQLite），"+
+			"当前驱动为 %s", gowk.DatabaseDriver())
 	}
 
 	// 独立部署：业务 API + OAuth2/OIDC 协议端点 + 第三方 OIDC 登录 + 内置页面。

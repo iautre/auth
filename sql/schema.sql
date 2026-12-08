@@ -246,6 +246,14 @@ CREATE TABLE IF NOT EXISTS public.auth_oauth2_device_code
         FOREIGN KEY (client_id) REFERENCES public.auth_oauth2_client (id) ON DELETE CASCADE
 );
 
+-- System settings (key/value), managed from the admin page.
+CREATE TABLE IF NOT EXISTS public.auth_system_setting
+(
+    key     varchar(64) PRIMARY KEY,
+    value   text        NOT NULL,
+    updated timestamp with time zone NOT NULL DEFAULT now()
+);
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_auth_user_phone   ON public.auth_user (phone);
 CREATE INDEX IF NOT EXISTS idx_auth_user_email   ON public.auth_user (email) WHERE email IS NOT NULL;

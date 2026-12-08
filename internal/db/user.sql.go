@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countUsersAdmin = `-- name: CountUsersAdmin :one
+SELECT count(*)
+FROM public.auth_user
+WHERE COALESCE(email, '') ILIKE $1
+   OR COALESCE(phone, '') ILIKE $1
+   OR COALESCE(nickname, '') ILIKE $1
+`
+
+func (q *Queries) CountUsersAdmin(ctx context.Context, email pgtype.Text) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsersAdmin, email)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUser = `-- name: CreateUser :one
 INSERT INTO public.auth_user (phone, email, nickname, "group", enabled, is_verified)
 VALUES ($1, $2, $3, $4, true, $5)
@@ -65,6 +80,75 @@ func (q *Queries) HasAdminUser(ctx context.Context) (bool, error) {
 	return has_admin, err
 }
 
+const listUsersAdmin = `-- name: ListUsersAdmin :many
+SELECT id,
+       COALESCE(email, '')    AS email,
+       COALESCE(phone, '')    AS phone,
+       COALESCE(nickname, '') AS nickname,
+       COALESCE("group", $2)  AS "group",
+       enabled,
+       COALESCE(last_login_at, to_timestamp(0)) AS last_login_at,
+       created
+FROM public.auth_user
+WHERE COALESCE(email, '') ILIKE $1
+   OR COALESCE(phone, '') ILIKE $1
+   OR COALESCE(nickname, '') ILIKE $1
+ORDER BY id DESC
+LIMIT $3 OFFSET $4
+`
+
+type ListUsersAdminParams struct {
+	Email  pgtype.Text `json:"email"`
+	Group  pgtype.Text `json:"group"`
+	Limit  int32       `json:"limit"`
+	Offset int32       `json:"offset"`
+}
+
+type ListUsersAdminRow struct {
+	ID          int64              `json:"id"`
+	Email       string             `json:"email"`
+	Phone       string             `json:"phone"`
+	Nickname    string             `json:"nickname"`
+	Group       pgtype.Text        `json:"group"`
+	Enabled     bool               `json:"enabled"`
+	LastLoginAt pgtype.Timestamptz `json:"last_login_at"`
+	Created     pgtype.Timestamptz `json:"created"`
+}
+
+func (q *Queries) ListUsersAdmin(ctx context.Context, arg ListUsersAdminParams) ([]ListUsersAdminRow, error) {
+	rows, err := q.db.Query(ctx, listUsersAdmin,
+		arg.Email,
+		arg.Group,
+		arg.Limit,
+		arg.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsersAdminRow{}
+	for rows.Next() {
+		var i ListUsersAdminRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Phone,
+			&i.Nickname,
+			&i.Group,
+			&i.Enabled,
+			&i.LastLoginAt,
+			&i.Created,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockUserForCredentialChange = `-- name: LockUserForCredentialChange :one
 SELECT id
 FROM public.auth_user
@@ -76,6 +160,44 @@ func (q *Queries) LockUserForCredentialChange(ctx context.Context, id int64) (in
 	row := q.db.QueryRow(ctx, lockUserForCredentialChange, id)
 	err := row.Scan(&id)
 	return id, err
+}
+
+const updateUserEnabled = `-- name: UpdateUserEnabled :execrows
+UPDATE public.auth_user
+SET enabled = $2, updated = now()
+WHERE id = $1
+`
+
+type UpdateUserEnabledParams struct {
+	ID      int64 `json:"id"`
+	Enabled bool  `json:"enabled"`
+}
+
+func (q *Queries) UpdateUserEnabled(ctx context.Context, arg UpdateUserEnabledParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateUserEnabled, arg.ID, arg.Enabled)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateUserGroup = `-- name: UpdateUserGroup :execrows
+UPDATE public.auth_user
+SET "group" = $2, updated = now()
+WHERE id = $1
+`
+
+type UpdateUserGroupParams struct {
+	ID    int64       `json:"id"`
+	Group pgtype.Text `json:"group"`
+}
+
+func (q *Queries) UpdateUserGroup(ctx context.Context, arg UpdateUserGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateUserGroup, arg.ID, arg.Group)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateUserLoginInfo = `-- name: UpdateUserLoginInfo :exec

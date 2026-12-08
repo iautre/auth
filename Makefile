@@ -37,8 +37,12 @@ sqlc:
 		exit 1; \
 	fi
 	sqlc generate
+	sqlc generate -f sqlc.sqlite.yaml
+	@# sqlc 的 sqlite 引擎会同时写入 github.com/jackc/pgtype（v4）和 pgx/v5/pgtype 两个导入，
+	@# 前者实际未被使用且会导致同名校验失败，这里统一剔除。
+	@sed -i.bak '/"github.com\/jackc\/pgtype"$$/d' internal/dbsqlite/*.go && rm -f internal/dbsqlite/*.bak
 	@echo "✅ SQL code generation completed!"
-	@echo "Generated files in db/ directory"
+	@echo "Generated files in internal/db (PostgreSQL) and internal/dbsqlite (SQLite)"
 
 # Generate SQL code
 generate: sqlc

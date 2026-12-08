@@ -6,8 +6,7 @@ import (
 	"sync"
 	"time"
 
-	db2 "github.com/iautre/auth/internal/db"
-	"github.com/iautre/gowk"
+	"github.com/iautre/auth/internal/store"
 )
 
 // 过期数据清理间隔。授权码 10 分钟过期、access/refresh token 数小时到数十天，
@@ -40,11 +39,10 @@ func cleanupOnceNow() {
 }
 
 func runCleanup(ctx context.Context) {
-	pool := gowk.DB(ctx)
-	if pool == nil {
+	queries := store.From(ctx)
+	if queries == nil {
 		return
 	}
-	queries := db2.New(pool)
 
 	if err := queries.CleanupExpiredAuthorizationCodes(ctx); err != nil {
 		slog.WarnContext(ctx, "cleanup expired authorization codes failed", "err", err)
