@@ -28,6 +28,11 @@ func (s *testTokenStore) LoadToken(_ context.Context, key string) (*gowk.Token, 
 	return value.(*gowk.Token), nil
 }
 
+func (s *testTokenStore) DeleteToken(_ context.Context, key string) error {
+	s.tokens.Delete(key)
+	return nil
+}
+
 func TestNativeLoginTokenIsAcceptedByCheckLogin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	gowk.SetTokenHandler(&testTokenStore{})

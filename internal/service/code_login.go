@@ -7,7 +7,6 @@ import (
 
 	db2 "github.com/iautre/auth/internal/db"
 	"github.com/iautre/auth/pkg/constant"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -39,7 +38,7 @@ func (s *UserService) LoginWithCode(ctx context.Context, email, code string, aut
 
 	user, err := s.getQueries(ctx).UserByEmail(ctx, target)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if !isNoRows(err) {
 			return db2.AuthUser{}, err
 		}
 		if !autoRegister {
@@ -67,7 +66,7 @@ func (s *UserService) RegisterWithCode(ctx context.Context, email, code string) 
 	if err == nil {
 		return user, ErrEmailTaken
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if !isNoRows(err) {
 		return db2.AuthUser{}, err
 	}
 	return s.createUserByEmail(ctx, target)
@@ -92,11 +91,13 @@ func maskTarget(email string) string {
 }
 
 // friendlyUniqueViolation 把唯一索引冲突翻译成可读错误。
+// 不能只匹配 PostgreSQL 的索引名 uq_auth_user_email_lower：SQLite 报的是
+// "UNIQUE constraint failed: auth_user.email"，匹配不上就会被当成内部错误。
 func friendlyUniqueViolation(err error) error {
 	if err == nil {
 		return nil
 	}
-	if strings.Contains(err.Error(), "uq_auth_user_email_lower") {
+	if isUniqueViolation(err) {
 		return ErrEmailTaken
 	}
 	return err

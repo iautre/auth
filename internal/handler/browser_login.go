@@ -22,6 +22,7 @@ var browserPageTemplate = template.Must(template.ParseFS(browserPageFS, "templat
 
 type loginPageData struct {
 	LoginPath                 string
+	SessionPath               string
 	VerificationSendPath      string
 	CodeLoginPath             string
 	FederatedProvidersPath    string
@@ -56,6 +57,9 @@ type accountPageData struct {
 // defaultAuthorizationPath 是 OAuth2 授权端点的根路径。协议端点由
 // authhttp.MountOAuth 挂在根路径下，不跟随业务 API 前缀，因此与登录页路径无关。
 const defaultAuthorizationPath = "/oauth2/authorize"
+
+// APIVersion 定义在 respond.go：它是 API 契约的一部分，Location 推导也依赖它。
+// 浏览器页面自身不在版本前缀下，但它调用的应用 API 都在 {basePath}/api/v1/... 下。
 
 // BrowserLoginPageOptions controls Auth's standalone browser login page.
 type BrowserLoginPageOptions struct {
@@ -99,20 +103,24 @@ func BrowserLoginPage(options BrowserLoginPageOptions) gin.HandlerFunc {
 		}
 
 		setBrowserPageHeaders(ctx)
-		passkeyPath := basePath + "/passkey"
 		showAccountLink := options.ShowAccountLink && browserSessionUserID(ctx) > 0
+		apiBase := basePath + APIVersion
+		passkeyAPI := apiBase + "/users/me/passkey-credentials"
+		passkeyEnrollAPI := apiBase + "/users/me/passkey-enrollments"
 		if err := browserPageTemplate.ExecuteTemplate(ctx.Writer, "login.html", loginPageData{
-			LoginPath:                 loginPath,
-			VerificationSendPath:      basePath + "/verification/send",
-			CodeLoginPath:             basePath + "/login/code",
-			FederatedProvidersPath:    options.FederatedBasePath + "/providers",
-			FederatedBasePath:         options.FederatedBasePath,
-			PasskeyStatusPath:         passkeyPath + "/status",
-			PasskeyCredentialsPath:    passkeyPath + "/credentials",
-			PasskeyRegisterBeginPath:  passkeyPath + "/register/begin",
-			PasskeyRegisterFinishPath: passkeyPath + "/register/finish",
-			PasskeyLoginBeginPath:     passkeyPath + "/login/begin",
-			PasskeyLoginFinishPath:    passkeyPath + "/login/finish",
+			LoginPath:              loginPath,
+			SessionPath:            apiBase + "/sessions",
+			VerificationSendPath:   apiBase + "/verification-codes",
+			CodeLoginPath:          apiBase + "/sessions",
+			FederatedProvidersPath: apiBase + "/federated-providers",
+			FederatedBasePath:      options.FederatedBasePath,
+			// passkey status 并入 GET /users/me；登录页据此判断是否已绑定。
+			PasskeyStatusPath:         apiBase + "/users/me",
+			PasskeyCredentialsPath:    passkeyAPI,
+			PasskeyRegisterBeginPath:  passkeyEnrollAPI,
+			PasskeyRegisterFinishPath: passkeyEnrollAPI + "/",
+			PasskeyLoginBeginPath:     apiBase + "/passkey-authentications",
+			PasskeyLoginFinishPath:    apiBase + "/passkey-authentications/",
 			AccountPath:               accountPath,
 			ReturnTo:                  returnTo,
 			PasskeyEnabled:            options.EnablePasskey,
@@ -139,20 +147,23 @@ func OIDCLoginPageFor(authorizationPaths ...string) gin.HandlerFunc {
 func AccountPage(ctx *gin.Context) {
 	accountPath := ctx.Request.URL.Path
 	basePath := strings.TrimSuffix(accountPath, "/account")
-	passkeyPath := basePath + "/passkey"
+	apiBase := basePath + APIVersion
+	mePath := apiBase + "/users/me"
+	passkeyAPI := mePath + "/passkey-credentials"
+	passkeyEnrollAPI := mePath + "/passkey-enrollments"
 	setBrowserPageHeaders(ctx)
 	if err := browserPageTemplate.ExecuteTemplate(ctx.Writer, "account.html", accountPageData{
 		LoginPath:                 basePath + "/login",
-		UserInfoPath:              basePath + "/user/info",
-		ProfilePath:               basePath + "/user/profile",
-		LogoutPath:                basePath + "/logout",
-		IdentitiesPath:            basePath + "/identities",
-		OTPCredentialsPath:        basePath + "/otp/credentials",
-		OTPEnrollmentBeginPath:    basePath + "/otp/enrollment/begin",
-		OTPEnrollmentFinishPath:   basePath + "/otp/enrollment/finish",
-		PasskeyCredentialsPath:    passkeyPath + "/credentials",
-		PasskeyRegisterBeginPath:  passkeyPath + "/register/begin",
-		PasskeyRegisterFinishPath: passkeyPath + "/register/finish",
+		UserInfoPath:              mePath,
+		ProfilePath:               mePath,
+		LogoutPath:                apiBase + "/sessions/current",
+		IdentitiesPath:            mePath + "/identities",
+		OTPCredentialsPath:        mePath + "/otp-credentials",
+		OTPEnrollmentBeginPath:    mePath + "/otp-enrollments",
+		OTPEnrollmentFinishPath:   mePath + "/otp-enrollments/",
+		PasskeyCredentialsPath:    passkeyAPI,
+		PasskeyRegisterBeginPath:  passkeyEnrollAPI,
+		PasskeyRegisterFinishPath: passkeyEnrollAPI + "/",
 	}); err != nil {
 		ctx.Error(err)
 	}

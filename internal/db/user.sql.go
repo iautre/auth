@@ -87,7 +87,7 @@ SELECT id,
        COALESCE(nickname, '') AS nickname,
        COALESCE("group", $2)  AS "group",
        enabled,
-       COALESCE(last_login_at, to_timestamp(0)) AS last_login_at,
+       last_login_at,
        created
 FROM public.auth_user
 WHERE COALESCE(email, '') ILIKE $1

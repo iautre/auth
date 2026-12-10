@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -66,10 +67,10 @@ func (o *OAuth2Handler) OIDCEndSession(ctx *gin.Context) {
 	postLogoutURI := strings.TrimSpace(ctx.Query("post_logout_redirect_uri"))
 	state := ctx.Query("state")
 
-	// 吊销服务端会话：仅 Redis token store 下才能真正删除，与 /logout 行为一致。
-	if token, err := ctx.Cookie("oidc_jwt"); err == nil && token != "" && gowk.HasRedis() {
-		if client := gowk.Redis(); client != nil {
-			_ = client.Del(ctx.Request.Context(), gowkRedisTokenPrefix+token).Err()
+	// 吊销服务端会话：交给 gowk，内存与 Redis 存储行为一致（此前只处理 Redis）。
+	if token, err := ctx.Cookie("oidc_jwt"); err == nil && token != "" {
+		if err := gowk.DeleteToken(ctx.Request.Context(), token); err != nil {
+			slog.WarnContext(ctx, "revoke oidc session failed", "err", err)
 		}
 	}
 	ctx.SetCookie("oidc_jwt", "", -1, "/", "", gowk.CookieSecure(), true)

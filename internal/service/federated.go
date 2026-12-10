@@ -19,7 +19,6 @@ import (
 	"github.com/iautre/auth/pkg/constant"
 	"github.com/iautre/auth/pkg/dto"
 	"github.com/iautre/gowk"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/oauth2"
 )
@@ -133,7 +132,7 @@ func (s *FederatedService) CompleteLogin(ctx context.Context, name, code, state 
 
 	session, err := queries.FederatedSessionByState(ctx, hashState(state))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if isNoRows(err) {
 			return db2.AuthUser{}, "", ErrFederatedStateInvalid
 		}
 		return db2.AuthUser{}, "", err
@@ -217,7 +216,7 @@ func (s *FederatedService) resolveUser(ctx context.Context, provider *federatedP
 		}
 		return user, nil
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if !isNoRows(err) {
 		return db2.AuthUser{}, err
 	}
 
@@ -232,7 +231,7 @@ func (s *FederatedService) resolveUser(ctx context.Context, provider *federatedP
 		case err == nil:
 			user = existing
 			merged = true
-		case errors.Is(err, pgx.ErrNoRows):
+		case isNoRows(err):
 			// 继续走新建
 		default:
 			return db2.AuthUser{}, err
@@ -294,7 +293,7 @@ func (s *FederatedService) provider(ctx context.Context, name string) (*federate
 
 	record, err := s.getQueries(ctx).IdentityProviderByName(ctx, name)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if isNoRows(err) {
 			return nil, ErrFederatedProviderNotFound
 		}
 		return nil, err

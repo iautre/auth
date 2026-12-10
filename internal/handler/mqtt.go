@@ -3,11 +3,9 @@ package handler
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/iautre/auth/internal/service"
@@ -18,7 +16,7 @@ import (
 //
 // EMQX「客户端认证」配置为 HTTP 服务时，每次客户端 CONNECT 都会带
 // {clientid, username, password} 回调本接口。password 即认证凭据：
-//   - 人（app 用户）：gowk native 登录 token（Redis ATOKEN_TOKEN_*）
+//   - 人（app 用户）：gowk 签发的会话 token（存 Redis 或进程内存，由 gowk 按配置选择）
 //   - 应用（console / phone-agent）：OAuth2 client_credentials access_token（DB）
 //
 // 任一校验通过即放行，返回 EMQX 5 约定的 {"result":"allow"}；否则 {"result":"deny"}。
@@ -80,17 +78,10 @@ func allowDeviceCredential(clientID, password string) bool {
 }
 
 // allow 依次尝试 native 登录 token 与 OAuth2 access_token，任一有效即放行。
-// Redis 未就绪时跳过 native token 分支（不 panic），仍可走 OAuth2（DB）校验。
+// native token 的读取与过期判定都交给 gowk，auth 不再自己拼 Redis key。
 func (h *MqttHandler) allow(ctx context.Context, token string) bool {
-	if rdb := gowk.Redis(); rdb != nil {
-		if jsonData, err := rdb.Get(ctx, redisTokenPrefix+token).Result(); err == nil {
-			var t nativeToken
-			if json.Unmarshal([]byte(jsonData), &t) == nil {
-				if t.Timeout <= 0 || t.CreatedAt <= 0 || time.Now().Unix() <= t.CreatedAt+t.Timeout {
-					return true
-				}
-			}
-		}
+	if _, err := gowk.LoadToken(ctx, token); err == nil {
+		return true
 	}
 
 	if _, err := h.oauth2Service.ValidateAccessToken(ctx, token); err == nil {

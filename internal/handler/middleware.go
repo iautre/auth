@@ -42,26 +42,32 @@ func AdminMiddleware(ctx *gin.Context) {
 		}
 	}
 	if !exists {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("User not authenticated"))
+		respondError(ctx, http.StatusUnauthorized, nil)
 		return
 	}
 
 	userID, ok := userIDInterface.(int64)
-	if !ok {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("Invalid user ID"))
+	if !ok || userID <= 0 {
+		respondError(ctx, http.StatusUnauthorized, nil)
 		return
 	}
 
 	var userService service.UserService
 	user, err := userService.GetById(ctx, userID)
 	if err != nil {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("User not found"))
+		// 用户已被删除 → 登录态失效（401）；数据库故障 → 500，
+		// 不能一律 401，否则运维只会看到"登录失败"而无从判断是库里出了问题。
+		if isNoRows(err) {
+			respondError(ctx, http.StatusUnauthorized, gowk.NewError(constant.ErrInvalidToken))
+			return
+		}
+		respondError(ctx, http.StatusInternalServerError, err)
 		return
 	}
 
 	// 不区分大小写：历史数据可能写入 lower-case，避免误拦截。
 	if !strings.EqualFold(user.Group.String, constant.USER_GROUP_ADMIN) {
-		gowk.Response(ctx, http.StatusForbidden, nil, gowk.NewError("Admin access required"))
+		respondError(ctx, http.StatusForbidden, gowk.NewError("需要管理员权限"))
 		return
 	}
 

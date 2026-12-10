@@ -73,15 +73,18 @@ func (u *UserService) getByAccount(ctx context.Context, account string) (db2.Aut
 
 // Login 登录：账号可以是手机号或邮箱，凭据是用户绑定的 TOTP 动态口令。
 // 账号不存在与凭据错误一律返回同一句 "user not found"，不区分——避免暴露账号是否注册。
+// Login 用账号 + 动态口令换登录用户。
+// 账号不存在与口令错误一律返回 ErrInvalidCredentials，不区分两者：
+// 区分会让调用方据此枚举已注册账号。
 func (u *UserService) Login(ctx context.Context, params *dto.LoginParams) (db2.AuthUser, error) {
 	user, err := u.getByAccount(ctx, params.Account)
 	if err != nil {
-		return db2.AuthUser{}, gowk.NewError("user not found")
+		return db2.AuthUser{}, ErrInvalidCredentials
 	}
 
 	// Check user status
 	if !user.Enabled {
-		return db2.AuthUser{}, gowk.NewError("account is disabled")
+		return db2.AuthUser{}, ErrAccountDisabled
 	}
 
 	var otpService OTPService
@@ -90,7 +93,7 @@ func (u *UserService) Login(ctx context.Context, params *dto.LoginParams) (db2.A
 		return db2.AuthUser{}, fmt.Errorf("verify OTP: %w", err)
 	}
 	if !verified {
-		return db2.AuthUser{}, gowk.NewError("invalid verification code")
+		return db2.AuthUser{}, ErrInvalidCredentials
 	}
 
 	// Update login info (best-effort：失败不阻断登录，但需要记录便于排查)
@@ -750,6 +753,14 @@ func (o *OAuth2Service) ValidateAccessToken(ctx context.Context, accessToken str
 // 用哨兵错误而不是 OAuthError，是为了让 pkg 层能用 errors.Is 判断并转成公开错误。
 var ErrAudienceMismatch = errors.New("access token was issued for a different resource")
 
+// ErrOAuth2ClientNotFound 表示路径里的 client 不存在，handler 据此返回 404，
+// 而不是把所有更新失败都笼统当成 400 参数错误。
+var ErrOAuth2ClientNotFound = errors.New("client 不存在")
+
+// ErrOAuth2ClientExists 表示 client_id 已被占用（显式指定 id 或并发创建撞上
+// 唯一约束），handler 据此返回 409。
+var ErrOAuth2ClientExists = errors.New("client_id 已存在")
+
 // ValidateAccessTokenFor 在 ValidateAccessToken 之上要求 audience 匹配。
 //
 // 两处刻意放行，否则会把不支持 RFC 8707 的客户端和升级前签发的 token 全部打死：
@@ -1175,6 +1186,10 @@ func (s *OAuth2ClientService) CreateOAuth2Client(ctx context.Context, params *dt
 		Enabled:         true, // true = active
 	})
 	if err != nil {
+		// 并发创建同一个 client_id 时，预检查会同时通过，最终靠唯一约束兜底。
+		if isUniqueViolation(err) {
+			return nil, ErrOAuth2ClientExists
+		}
 		return nil, err
 	}
 	return buildOAuth2ClientResponseWithSecret(o, true), nil
@@ -1195,7 +1210,7 @@ func (s *OAuth2ClientService) resolveClientID(ctx context.Context, requested str
 		return "", gowk.NewError("client_id 只能包含字母、数字、点、下划线和连字符，长度 1-64")
 	}
 	if _, err := s.getQueries(ctx).GetOAuth2Client(ctx, requested); err == nil {
-		return "", gowk.NewError("client_id 已存在")
+		return "", ErrOAuth2ClientExists
 	}
 	return requested, nil
 }
@@ -1204,12 +1219,13 @@ func (s *OAuth2ClientService) resolveClientID(ctx context.Context, requested str
 // - 空字符串字段（Name/Secret 等）视为“不修改”；
 // - TTL 字段 <= 0 视为“不修改”；
 // - Enabled 为指针，nil 视为“不修改”，否则显式覆盖。
-func (s *OAuth2ClientService) UpdateOAuth2Client(ctx context.Context, params *dto.OAuth2ClientUpdateParams) (*dto.OAuth2ClientResponse, error) {
-	if params == nil || params.ID == "" {
+// clientID 来自路径，缺失即 400；不存在即 not found。
+func (s *OAuth2ClientService) UpdateOAuth2Client(ctx context.Context, clientID string, params *dto.OAuth2ClientUpdateParams) (*dto.OAuth2ClientResponse, error) {
+	if params == nil || clientID == "" {
 		return nil, gowk.NewError("client ID is required")
 	}
-	if _, err := s.getQueries(ctx).GetOAuth2Client(ctx, params.ID); err != nil {
-		return nil, gowk.NewError("client not found")
+	if _, err := s.getQueries(ctx).GetOAuth2Client(ctx, clientID); err != nil {
+		return nil, ErrOAuth2ClientNotFound
 	}
 
 	redirectURIs, err := marshalJSONArray(params.RedirectURIs)
@@ -1232,7 +1248,7 @@ func (s *OAuth2ClientService) UpdateOAuth2Client(ctx context.Context, params *dt
 	}
 
 	updated, err := s.getQueries(ctx).UpdateOAuth2Client(ctx, db2.UpdateOAuth2ClientParams{
-		ID:              params.ID,
+		ID:              clientID,
 		Name:            params.Name,
 		Secret:          params.Secret,
 		RedirectUris:    redirectURIs,
@@ -1261,6 +1277,10 @@ func (s *OAuth2ClientService) RegenerateClientSecret(ctx context.Context, client
 		Secret: newSecret,
 	})
 	if err != nil {
+		// 更新语句带 RETURNING，找不到该 client 时无行可返回，按"资源不存在"上报。
+		if isNoRows(err) {
+			return nil, ErrOAuth2ClientNotFound
+		}
 		return nil, fmt.Errorf("regenerate client secret: %w", err)
 	}
 	return buildOAuth2ClientResponseWithSecret(updated, true), nil
@@ -1279,8 +1299,28 @@ func marshalJSONArray(items []string) (string, error) {
 }
 
 // DeleteOAuth2Client soft deletes an OAuth2 client (sets status to disabled)
-func (s *OAuth2ClientService) DisableOAuth2Client(ctx context.Context, clientID string) error {
-	return s.getQueries(ctx).DisableOAuth2Client(ctx, clientID)
+// DisableOAuth2Client 停用指定 client。
+// 停用语句本身不返回影响行数，先查一次存在性，避免对不存在的 client 也回 204，
+// 让调用方误以为停用成功。
+// DisableOAuth2Client 停用 client（软删除：置为 enabled=false，保留记录供审计）。
+// 返回停用后的表示，让 DELETE 能回 200 + 资源体——如果回 204，资源却仍可 GET，
+// 客户端无法区分"已删除"和"已停用"，语义自相矛盾。
+func (s *OAuth2ClientService) DisableOAuth2Client(ctx context.Context, clientID string) (*dto.OAuth2ClientResponse, error) {
+	if strings.TrimSpace(clientID) == "" {
+		return nil, gowk.NewError("client ID is required")
+	}
+	client, err := s.getQueries(ctx).GetOAuth2Client(ctx, clientID)
+	if err != nil {
+		if isNoRows(err) {
+			return nil, ErrOAuth2ClientNotFound
+		}
+		return nil, err
+	}
+	if err := s.getQueries(ctx).DisableOAuth2Client(ctx, clientID); err != nil {
+		return nil, err
+	}
+	client.Enabled = false
+	return buildOAuth2ClientResponse(client), nil
 }
 
 // GetOAuth2Client retrieves an OAuth2 client by ID
@@ -1292,7 +1332,12 @@ func (s *OAuth2ClientService) GetOAuth2Client(ctx context.Context, clientID stri
 	queries := s.getQueries(ctx)
 	client, err := queries.GetOAuth2Client(ctx, clientID)
 	if err != nil {
-		return nil, gowk.NewError("client not found")
+		// 不存在是 404，数据库故障是 500：此前一律包成 "client not found"，
+		// 导致真故障被伪装成 404、且消息是英文。
+		if isNoRows(err) {
+			return nil, ErrOAuth2ClientNotFound
+		}
+		return nil, err
 	}
 	// Convert database model to DTO
 	return buildOAuth2ClientResponse(client), nil

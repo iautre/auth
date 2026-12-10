@@ -20,25 +20,50 @@ func TestMountAPIRegistersOnlyApplicationRoutes(t *testing.T) {
 		t.Fatal("MountAPI 返回的 Module 字段不完整")
 	}
 
+	const base = "/api/auth/api/v1"
 	want := map[string]bool{
-		"POST /api/auth/login":                     false,
-		"POST /api/auth/mqtt/auth":                 false,
-		"GET /api/auth/user/info":                  false,
-		"PUT /api/auth/user/profile":               false,
-		"POST /api/auth/logout":                    false,
-		"GET /api/auth/otp/credentials":            false,
-		"POST /api/auth/otp/enrollment/begin":      false,
-		"POST /api/auth/otp/enrollment/finish":     false,
-		"DELETE /api/auth/otp/credentials/:id":     false,
-		"GET /api/auth/passkey/status":             false,
-		"GET /api/auth/passkey/credentials":        false,
-		"PATCH /api/auth/passkey/credentials/:id":  false,
-		"DELETE /api/auth/passkey/credentials/:id": false,
-		"POST /api/auth/passkey/register/begin":    false,
-		"POST /api/auth/passkey/register/finish":   false,
-		"POST /api/auth/passkey/login/begin":       false,
-		"POST /api/auth/passkey/login/finish":      false,
-		"POST /api/auth/user/:userId/reset-otp":    false,
+		"POST " + base + "/sessions":                                 false,
+		"DELETE " + base + "/sessions/current":                       false,
+		"POST " + base + "/registrations":                            false,
+		"POST " + base + "/verification-codes":                       false,
+		"GET " + base + "/users/me":                                  false,
+		"PATCH " + base + "/users/me":                                false,
+		"GET " + base + "/users/me/identities":                       false,
+		"DELETE " + base + "/users/me/identities/:provider":          false,
+		"GET " + base + "/users/me/otp-credentials":                  false,
+		"GET " + base + "/users/me/otp-credentials/:id":              false,
+		"POST " + base + "/users/me/otp-enrollments":                 false,
+		"POST " + base + "/users/me/otp-enrollments/:id/confirm":     false,
+		"DELETE " + base + "/users/me/otp-credentials/:id":           false,
+		"GET " + base + "/users/me/passkey-credentials":              false,
+		"GET " + base + "/users/me/passkey-credentials/:id":          false,
+		"POST " + base + "/users/me/passkey-enrollments":             false,
+		"POST " + base + "/users/me/passkey-enrollments/:id/confirm": false,
+		"GET " + base + "/sessions/current":                          false,
+		"PATCH " + base + "/users/me/passkey-credentials/:id":        false,
+		"DELETE " + base + "/users/me/passkey-credentials/:id":       false,
+		"POST " + base + "/passkey-authentications":                  false,
+		"POST " + base + "/passkey-authentications/:id/verify":       false,
+		"GET " + base + "/federated-providers":                       false,
+		"GET " + base + "/settings":                                  false,
+		"PATCH " + base + "/settings":                                false,
+		"GET " + base + "/users":                                     false,
+		"GET " + base + "/users/:id":                                 false,
+		"PATCH " + base + "/users/:id":                               false,
+		"POST " + base + "/users/:id/otp-credential-resets":          false,
+		"GET " + base + "/identity-providers":                        false,
+		"GET " + base + "/identity-providers/:id":                    false,
+		"POST " + base + "/identity-providers":                       false,
+		"PATCH " + base + "/identity-providers/:id":                  false,
+		"DELETE " + base + "/identity-providers/:id":                 false,
+		"GET " + base + "/oauth-clients":                             false,
+		"POST " + base + "/oauth-clients":                            false,
+		"GET " + base + "/oauth-clients/:id":                         false,
+		"PATCH " + base + "/oauth-clients/:id":                       false,
+		"DELETE " + base + "/oauth-clients/:id":                      false,
+		"POST " + base + "/oauth-clients/:id/secret-rotations":       false,
+		// EMQX webhook 是协议端点，不进版本前缀。
+		"POST /api/auth/mqtt/auth": false,
 	}
 
 	for _, registered := range router.Routes() {
@@ -68,17 +93,18 @@ func TestMountOAuthRegistersProtocolRoutesAndDiscovery(t *testing.T) {
 	authhttp.MountOAuth(router, authhttp.OAuthOptions{})
 
 	want := map[string]bool{
-		"GET /oauth2/authorize":                      false,
-		"POST /oauth2/token":                         false,
-		"GET /.well-known/openid-configuration":      false,
-		"GET /oidc/userinfo":                         false,
-		"GET /oidc/jwks":                             false,
-		"POST /oauth2/clients":                       false,
-		"GET /oauth2/clients":                        false,
-		"GET /oauth2/clients/:id":                    false,
-		"PUT /oauth2/clients/:id":                    false,
-		"DELETE /oauth2/clients/:id/disable":         false,
-		"POST /oauth2/clients/:id/regenerate-secret": false,
+		"GET /oauth2/authorize":                 false,
+		"POST /oauth2/token":                    false,
+		"GET /.well-known/openid-configuration": false,
+		"GET /oidc/userinfo":                    false,
+		"GET /oidc/jwks":                        false,
+	}
+	// OAuth2 client 管理是后台 CRUD，属于应用 API（/api/v1/oauth-clients），
+	// 不是协议端点，MountOAuth 不应再注册它们。
+	for _, registered := range router.Routes() {
+		if strings.Contains(registered.Path, "/oauth2/clients") || strings.Contains(registered.Path, "/oauth-clients") {
+			t.Errorf("client management route %s %s must not be mounted by MountOAuth", registered.Method, registered.Path)
+		}
 	}
 	for _, registered := range router.Routes() {
 		key := registered.Method + " " + registered.Path

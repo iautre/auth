@@ -64,7 +64,12 @@ func Setup(router *gin.Engine, options SetupOptions) *Module {
 	}
 
 	if options.Pages {
-		module.Group.GET("/login", handler.OIDCLoginPageFor("/oauth2/authorize", "/admin/settings", "/admin/providers"))
+		// 回跳白名单必须是页面的真实地址：页面挂在 {APIPrefix} 下，而
+		// validAuthorizationReturnTo 做的是整串路径比较。写死 /admin/settings
+		// 会让配了 AUTH_API_PREFIX 的部署在访问后台时被判非法，登录页直接 400。
+		adminSettingsPath := prefix + "/admin/settings"
+		adminProvidersPath := prefix + "/admin/providers"
+		module.Group.GET("/login", handler.OIDCLoginPageFor("/oauth2/authorize", adminSettingsPath, adminProvidersPath))
 		module.Group.GET("/account", handler.OAuth2BrowserLogin(loginURL), handler.AccountPage)
 		// 后台分两块：个人设置（/account）与系统设置（/admin/settings）。
 		// 系统设置含第三方登录、注册开关、用户管理，只有管理员能进。

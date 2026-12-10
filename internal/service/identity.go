@@ -6,7 +6,6 @@ import (
 
 	db2 "github.com/iautre/auth/internal/db"
 	"github.com/iautre/auth/internal/store"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -32,7 +31,7 @@ func (s *IdentityService) Link(ctx context.Context, userID int64, provider, issu
 			return db2.AuthIdentity{}, errors.New("该第三方账号已绑定到其他用户")
 		}
 		return existing, nil
-	case !errors.Is(err, pgx.ErrNoRows):
+	case !isNoRows(err):
 		return db2.AuthIdentity{}, err
 	}
 

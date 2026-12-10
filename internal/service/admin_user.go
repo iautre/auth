@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"strings"
-	"time"
 
 	db2 "github.com/iautre/auth/internal/db"
 	"github.com/iautre/auth/pkg/constant"
@@ -13,14 +12,18 @@ import (
 
 // AdminUser 是用户管理列表的一行。
 type AdminUser struct {
-	ID          int64     `json:"id"`
-	Email       string    `json:"email"`
-	Phone       string    `json:"phone"`
-	Nickname    string    `json:"nickname"`
-	Group       string    `json:"group"`
-	Enabled     bool      `json:"enabled"`
-	LastLoginAt time.Time `json:"last_login_at"`
-	Created     time.Time `json:"created"`
+	ID       int64  `json:"id"`
+	Email    string `json:"email"`
+	Phone    string `json:"phone"`
+	Nickname string `json:"nickname"`
+	Group    string `json:"group"`
+	Enabled  bool   `json:"enabled"`
+	// 时间统一输出 RFC 3339 UTC 字符串，未登录过则留空。
+	// 直接暴露 time.Time 会把零值序列化成 0001-01-01T00:00:00Z，
+	// 调用方无法区分"从没登录过"和"时间解析错了"。
+	// 时间统一 RFC 3339 UTC 字符串；从未登录过则省略字段（不返回零值）。
+	LastLoginAt string `json:"last_login_at,omitempty"`
+	Created     string `json:"created"`
 }
 
 // ListUsers 按关键词分页查询用户。关键词同时匹配邮箱、手机号、昵称。
@@ -62,8 +65,8 @@ func (u *UserService) ListUsers(ctx context.Context, query string, limit, offset
 			Nickname:    row.Nickname,
 			Group:       row.Group.String,
 			Enabled:     row.Enabled,
-			LastLoginAt: row.LastLoginAt.Time,
-			Created:     row.Created.Time,
+			LastLoginAt: formatTime(row.LastLoginAt),
+			Created:     formatTime(row.Created),
 		})
 	}
 	return users, total, nil
@@ -106,7 +109,7 @@ func (u *UserService) UpdateUser(ctx context.Context, id int64, enabled *bool, g
 		affected += n
 	}
 	if affected == 0 {
-		return gowk.NewError("user not found")
+		return ErrUserNotFound
 	}
 	return nil
 }

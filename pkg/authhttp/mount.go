@@ -4,6 +4,7 @@ package authhttp
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -70,12 +71,11 @@ func MountAPI(router *gin.Engine, options APIOptions) *Module {
 	group := router.Group(normalizePath(options.Prefix))
 	ctx := context.Background()
 
-	userHandler := handler.NewUserHandler(ctx)
-	group.POST("/login", userHandler.Login)
-
+	// EMQX HTTP 认证回调：协议端点，格式由 EMQX 决定，不在 /api/v1 版本前缀下。
 	mqttHandler := handler.NewMqttHandler(ctx)
 	group.POST("/mqtt/auth", mqttHandler.Auth)
 
+	// 应用 API（含会话创建 POST /sessions）统一由 route.API 挂到 /api/v1。
 	route.API(group)
 
 	if options.MCPPath != "" {
@@ -136,14 +136,22 @@ func MountFederated(router *gin.Engine, options OAuthOptions) *Module {
 func userAuth(ctx *gin.Context) {
 	loginId := gowk.LoginId(ctx)
 	if loginId <= 0 {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError(constant.ErrAuthRequired))
+		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.TokenError(constant.ErrAuthRequired))
 		return
 	}
 
 	var userService service.UserService
 	user, err := userService.GetById(ctx, loginId)
 	if err != nil {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError(constant.ErrInvalidToken))
+		// 查不到用户说明登录态已失效（401）；其余是数据库故障（500）。
+		// 此前一律 401：库挂了也显示"登录过期"，用户被踢去重新登录，
+		// 而真正的原因在日志里也看不出来。
+		if !service.IsNotFound(err) {
+			slog.ErrorContext(ctx, "userAuth 查询用户失败", "user_id", loginId, "err", err)
+			gowk.Response(ctx, http.StatusInternalServerError, nil, gowk.NewError("服务内部错误"))
+			return
+		}
+		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.TokenError(constant.ErrInvalidToken))
 		return
 	}
 

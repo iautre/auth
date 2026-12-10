@@ -87,5 +87,7 @@ func probeBrowserCredential(ctx *gin.Context) bool {
 
 func writeMCPUnauthorized(ctx *gin.Context, metadataURL string) {
 	ctx.Header("WWW-Authenticate", `Bearer resource_metadata="`+metadataURL+`"`)
-	gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("Authentication required"))
+	// 与其它接口一致：code 等于状态码、文案中文。头部保持 MCP 要求的
+	// resource_metadata 形式不变（客户端据此去读 RFC 9728 元数据）。
+	gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.TokenError("未认证或登录状态已失效"))
 }

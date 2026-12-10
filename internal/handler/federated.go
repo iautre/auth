@@ -28,10 +28,8 @@ func (h *FederatedHandler) Providers(ctx *gin.Context) {
 		writeAuthError(ctx, err)
 		return
 	}
-	if list == nil {
-		list = []dto.PublicIdentityProvider{}
-	}
-	gowk.Response(ctx, http.StatusOK, list, nil)
+	// 与其他集合端点统一为 {items, total}。
+	respondList(ctx, list, int64(len(list)))
 }
 
 // BeginLogin 跳转到第三方授权端点。

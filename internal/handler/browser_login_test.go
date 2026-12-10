@@ -76,10 +76,10 @@ func TestOIDCLoginPageOnlyAcceptsAllowedReturnPaths(t *testing.T) {
 		"使用通行密钥",
 		"取消验证",
 		"取消创建",
-		`data-passkey-status-path="/api/auth/passkey/status"`,
-		`data-passkey-credentials-path="/api/auth/passkey/credentials"`,
-		`data-passkey-login-begin-path="/api/auth/passkey/login/begin"`,
-		`data-passkey-register-begin-path="/api/auth/passkey/register/begin"`,
+		`data-passkey-status-path="/api/auth/api/v1/users/me"`,
+		`data-passkey-credentials-path="/api/auth/api/v1/users/me/passkey-credentials"`,
+		`data-passkey-login-begin-path="/api/auth/api/v1/passkey-authentications"`,
+		`data-passkey-register-begin-path="/api/auth/api/v1/users/me/passkey-enrollments"`,
 		"new AbortController()",
 		"signal: attempt.controller.signal",
 		"passkeyLogin.textContent = '正在取消…'",
@@ -167,10 +167,10 @@ func TestAccountPageRedirectsAnonymousAndRendersForSession(t *testing.T) {
 		"编辑资料",
 		`id="action-dialog"`,
 		`name="phone" type="tel" inputmode="tel" autocomplete="tel" required readonly`,
-		`data-profile-path="/api/auth/user/profile"`,
-		`data-otp-credentials-path="/api/auth/otp/credentials"`,
-		`data-user-info-path="/api/auth/user/info"`,
-		`data-passkey-credentials-path="/api/auth/passkey/credentials"`,
+		`data-profile-path="/api/auth/api/v1/users/me"`,
+		`data-otp-credentials-path="/api/auth/api/v1/users/me/otp-credentials"`,
+		`data-user-info-path="/api/auth/api/v1/users/me"`,
+		`data-passkey-credentials-path="/api/auth/api/v1/users/me/passkey-credentials"`,
 		"navigator.credentials.create",
 		"重命名",
 		`device_info: deviceInfo`,
@@ -233,9 +233,9 @@ func TestBrowserLoginPageDerivesPathsFromAnyRoutePath(t *testing.T) {
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`data-return-to="/account"`,
-		`data-passkey-status-path="/passkey/status"`,
-		`data-passkey-credentials-path="/passkey/credentials"`,
-		`data-passkey-login-begin-path="/passkey/login/begin"`,
+		`data-passkey-status-path="/api/v1/users/me"`,
+		`data-passkey-credentials-path="/api/v1/users/me/passkey-credentials"`,
+		`data-passkey-login-begin-path="/api/v1/passkey-authentications"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("自定义登录路径未推导出 %q", want)

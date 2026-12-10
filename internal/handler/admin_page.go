@@ -18,7 +18,7 @@ func IdentityProviderPage(ctx *gin.Context) {
 
 	setBrowserPageHeaders(ctx)
 	if err := browserPageTemplate.ExecuteTemplate(ctx.Writer, "admin_providers.html", providerPageData{
-		ListPath:    basePath + "/admin/identity-providers",
+		ListPath:    basePath + APIVersion + "/identity-providers",
 		AccountPath: basePath + "/account",
 	}); err != nil {
 		ctx.Error(err)

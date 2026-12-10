@@ -59,7 +59,7 @@ SELECT id,
        COALESCE(nickname, '') AS nickname,
        COALESCE("group", :default_group) AS "group",
        enabled,
-       COALESCE(last_login_at, '1970-01-01 00:00:00') AS last_login_at,
+       last_login_at,
        created
 FROM auth_user
 WHERE lower(COALESCE(email, '')) LIKE lower(:pattern)

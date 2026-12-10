@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -17,22 +18,32 @@ import (
 
 const otpEnrollmentTTL = 10 * time.Minute
 
+// ErrEnrollmentNotFound 表示一次性绑定流程不存在或已过期。
+// 与"参数格式不对"区分开：handler 据此回 404 而不是 400。
+var ErrEnrollmentNotFound = errors.New("绑定流程不存在或已过期，请重新开始")
+
 type OTPService struct {
 	BaseService
 }
 
+// OTPCredentialSummary 是对外的 TOTP 凭据视图。
+// 时间统一为 RFC 3339 UTC 字符串：直接暴露 time.Time 会让零值变成
+// 0001-01-01T00:00:00Z、未使用过则变成 null，客户端要写三套分支。
+// 未发生的时间用 omitempty 省略字段，而不是给一个"看起来像真实时间"的零值。
 type OTPCredentialSummary struct {
-	ID         int64      `json:"id"`
-	Name       string     `json:"name"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	Created    time.Time  `json:"created"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	LastUsedAt string `json:"last_used_at,omitempty"`
+	Created    string `json:"created"`
 }
 
+// OTPEnrollmentBeginResult 是"绑定流程"这个资源的表示：id 就是接下来
+// POST /otp-enrollments/{id}/confirm 里的那个 id，不是凭据 id。
 type OTPEnrollmentBeginResult struct {
-	FlowToken  string `json:"flow_token"`
+	ID         string `json:"id"`
 	Secret     string `json:"secret"`
 	OTPAuthURL string `json:"otpauth_url"`
-	ExpiresAt  int64  `json:"expires_at"`
+	ExpiresAt  string `json:"expires_at"`
 }
 
 func (s *OTPService) ListCredentials(ctx context.Context, userID int64) ([]OTPCredentialSummary, error) {
@@ -45,19 +56,43 @@ func (s *OTPService) ListCredentials(ctx context.Context, userID int64) ([]OTPCr
 	}
 	result := make([]OTPCredentialSummary, 0, len(records))
 	for _, record := range records {
-		var lastUsedAt *time.Time
-		if record.LastUsedAt.Valid {
-			value := record.LastUsedAt.Time
-			lastUsedAt = &value
-		}
-		result = append(result, OTPCredentialSummary{
-			ID:         record.ID,
-			Name:       record.Name,
-			LastUsedAt: lastUsedAt,
-			Created:    record.Created.Time,
-		})
+		result = append(result, otpCredentialSummary(record))
 	}
 	return result, nil
+}
+
+// GetCredential 读取当前用户名下的单个 OTP 凭据。
+// 绑定成功的 201 响应带 Location /users/me/otp-credentials/{id}，
+// 该地址必须能 GET 到对应表示。按 user_id 过滤，别人的凭据视为不存在。
+func (s *OTPService) GetCredential(ctx context.Context, userID, credentialID int64) (OTPCredentialSummary, bool, error) {
+	if userID <= 0 || credentialID <= 0 {
+		return OTPCredentialSummary{}, false, gowk.NewError("invalid OTP credential")
+	}
+	records, err := s.getQueries(ctx).ListOtpCredentialsByUser(ctx, userID)
+	if err != nil {
+		return OTPCredentialSummary{}, false, fmt.Errorf("list OTP credentials: %w", err)
+	}
+	for _, record := range records {
+		if record.ID == credentialID {
+			return otpCredentialSummary(record), true, nil
+		}
+	}
+	return OTPCredentialSummary{}, false, nil
+}
+
+// otpCredentialSummary 把数据库行转成对外视图，列表与单条读取共用，
+// 避免两处对 last_used_at 的空值处理出现差异。
+func otpCredentialSummary(record db2.ListOtpCredentialsByUserRow) OTPCredentialSummary {
+	lastUsedAt := ""
+	if record.LastUsedAt.Valid {
+		lastUsedAt = record.LastUsedAt.Time.UTC().Format(time.RFC3339)
+	}
+	return OTPCredentialSummary{
+		ID:         record.ID,
+		Name:       record.Name,
+		LastUsedAt: lastUsedAt,
+		Created:    record.Created.Time.UTC().Format(time.RFC3339),
+	}
 }
 
 func (s *OTPService) BeginEnrollment(ctx context.Context, userID int64, name string) (*OTPEnrollmentBeginResult, error) {
@@ -98,40 +133,57 @@ func (s *OTPService) BeginEnrollment(ctx context.Context, userID int64, name str
 		account = fmt.Sprintf("user-%d", user.ID)
 	}
 	return &OTPEnrollmentBeginResult{
-		FlowToken:  token,
+		ID:         token,
 		Secret:     secret,
 		OTPAuthURL: otpAuthURL(otpIssuer(), account, secret),
-		ExpiresAt:  expires.Unix(),
+		ExpiresAt:  expires.UTC().Format(time.RFC3339),
 	}, nil
 }
 
-func (s *OTPService) FinishEnrollment(ctx context.Context, userID int64, flowToken, code string) error {
+// FinishEnrollment 校验动态口令并把凭据落库，返回新建凭据的摘要。
+// 返回摘要而不是 error，是因为 HTTP 层要据此给出 201 与指向新凭据的 Location；
+// 只回 "绑定成功" 会让客户端拿不到刚创建资源的标识。
+func (s *OTPService) FinishEnrollment(ctx context.Context, userID int64, flowToken, code string) (OTPCredentialSummary, error) {
 	if userID <= 0 || strings.TrimSpace(flowToken) == "" || len(code) != 6 {
-		return gowk.NewError("无效的 OTP 绑定请求")
+		return OTPCredentialSummary{}, gowk.NewError("无效的 OTP 绑定请求")
 	}
 	enrollment, err := s.getQueries(ctx).GetOtpEnrollment(ctx, db2.GetOtpEnrollmentParams{Token: flowToken, UserID: userID})
 	if err != nil {
-		return gowk.NewError("OTP 绑定请求已失效，请重新开始")
+		// 流程不存在或已过期是"找不到这个资源"，不是参数写错：交给 handler 映射 404。
+		// 数据库故障仍按原始错误返回，否则会把故障伪装成"绑定流程不存在"。
+		if isNoRows(err) {
+			return OTPCredentialSummary{}, ErrEnrollmentNotFound
+		}
+		return OTPCredentialSummary{}, err
 	}
 	var otp util.OTP
 	if !otp.CheckCode(enrollment.Secret, code) {
-		return gowk.NewError("验证码不正确")
+		return OTPCredentialSummary{}, gowk.NewError("验证码不正确")
 	}
-	return withLockedUserCredentials(ctx, userID, func(queries *store.Queries) error {
+	var created db2.AuthOtpCredential
+	err = withLockedUserCredentials(ctx, userID, func(queries *store.Queries) error {
 		rows, err := queries.ConsumeOtpEnrollment(ctx, db2.ConsumeOtpEnrollmentParams{Token: flowToken, UserID: userID})
 		if err != nil {
 			return err
 		}
 		if rows != 1 {
-			return gowk.NewError("OTP 绑定请求已失效，请重新开始")
+			return ErrEnrollmentNotFound
 		}
-		_, err = queries.CreateOtpCredential(ctx, db2.CreateOtpCredentialParams{
+		created, err = queries.CreateOtpCredential(ctx, db2.CreateOtpCredentialParams{
 			UserID: userID,
 			Name:   enrollment.Name,
 			Secret: enrollment.Secret,
 		})
 		return err
 	})
+	if err != nil {
+		return OTPCredentialSummary{}, err
+	}
+	return OTPCredentialSummary{
+		ID:      created.ID,
+		Name:    created.Name,
+		Created: created.Created.Time.UTC().Format(time.RFC3339),
+	}, nil
 }
 
 func (s *OTPService) DeleteCredential(ctx context.Context, userID, credentialID int64) (bool, error) {

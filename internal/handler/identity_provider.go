@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -21,17 +22,33 @@ func (h *IdentityProviderHandler) List(ctx *gin.Context) {
 	var providerService service.IdentityProviderService
 	list, err := providerService.List(ctx)
 	if err != nil {
-		gowk.Response(ctx, http.StatusInternalServerError, nil, err)
+		respondError(ctx, http.StatusInternalServerError, err)
 		return
 	}
-	gowk.Response(ctx, http.StatusOK, list, nil)
+	respondList(ctx, list, int64(len(list)))
+}
+
+// Get 按 ID 读取单个第三方登录方式，用于 201 的 Location 指向可访问资源。
+func (h *IdentityProviderHandler) Get(ctx *gin.Context) {
+	id, ok := parseProviderID(ctx)
+	if !ok {
+		return
+	}
+	var providerService service.IdentityProviderService
+	item, err := providerService.Get(ctx, id)
+	if err != nil {
+		writeProviderError(ctx, err)
+		return
+	}
+	gowk.Response(ctx, http.StatusOK, item, nil)
 }
 
 // Create 新增第三方登录方式。
 func (h *IdentityProviderHandler) Create(ctx *gin.Context) {
 	var params dto.IdentityProviderParams
-	if err := ctx.ShouldBind(&params); err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+	// 只接受 JSON：与管理端其余写操作保持一致，避免同一 API 里有的能收表单有的不能。
+	if err := ctx.ShouldBindJSON(&params); err != nil {
+		respondInvalidBody(ctx)
 		return
 	}
 
@@ -41,19 +58,26 @@ func (h *IdentityProviderHandler) Create(ctx *gin.Context) {
 		writeProviderError(ctx, err)
 		return
 	}
-	gowk.Response(ctx, http.StatusOK, created, nil)
+	respondCreated(ctx, created, apiLocation(ctx, "/identity-providers/"+strconv.FormatInt(created.ID, 10)))
 }
 
-// Update 修改第三方登录方式；client_secret 留空表示保持原值。
+// Update 局部修改第三方登录方式（PATCH）：未提供的字段保持原值，
+// client_secret 留空表示不修改。
 func (h *IdentityProviderHandler) Update(ctx *gin.Context) {
 	id, ok := parseProviderID(ctx)
 	if !ok {
 		return
 	}
 
-	var params dto.IdentityProviderParams
-	if err := ctx.ShouldBind(&params); err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+	var params dto.IdentityProviderUpdateParams
+	if err := ctx.ShouldBindJSON(&params); err != nil {
+		respondInvalidBody(ctx)
+		return
+	}
+	// 空 body 的 PATCH 是无意义的请求：其余 PATCH 端点（/users/me、/settings）
+	// 都回 400，这里不能静默回 200 让调用方以为改成功了。
+	if reflect.DeepEqual(params, dto.IdentityProviderUpdateParams{}) {
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("没有要修改的字段"))
 		return
 	}
 
@@ -78,29 +102,38 @@ func (h *IdentityProviderHandler) Delete(ctx *gin.Context) {
 		writeProviderError(ctx, err)
 		return
 	}
-	gowk.Response(ctx, http.StatusOK, gin.H{"deleted": true}, nil)
+	respondNoContent(ctx)
 }
 
 func parseProviderID(ctx *gin.Context) (int64, bool) {
 	id, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		gowk.Response(ctx, http.StatusBadRequest, nil, errors.New("无效的 provider id"))
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("无效的 provider id"))
 		return 0, false
 	}
 	return id, true
 }
 
+// writeProviderError 映射第三方登录方式管理接口的错误。
+// 不存在必须是 404：此前落到 default 分支统一 500，把"查不到"报成服务故障。
 func writeProviderError(ctx *gin.Context, err error) {
 	switch {
+	case errors.Is(err, service.ErrFederatedProviderNotFound):
+		respondError(ctx, http.StatusNotFound, err)
+	case errors.Is(err, service.ErrProviderNameTaken),
+		errors.Is(err, service.ErrProviderInUse):
+		respondError(ctx, http.StatusConflict, err)
 	case errors.Is(err, service.ErrProviderNameInvalid),
 		errors.Is(err, service.ErrProviderIssuerBad),
-		errors.Is(err, service.ErrProviderSecretNeeded):
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
-	case errors.Is(err, service.ErrFederatedProviderNotFound):
-		gowk.Response(ctx, http.StatusNotFound, nil, err)
-	case errors.Is(err, service.ErrProviderInUse):
-		gowk.Response(ctx, http.StatusConflict, nil, err)
+		errors.Is(err, service.ErrProviderSecretNeeded),
+		errors.Is(err, service.ErrProviderLabelInvalid),
+		errors.Is(err, service.ErrProviderClientIDInvalid):
+		respondError(ctx, http.StatusBadRequest, err)
 	default:
-		gowk.Response(ctx, http.StatusInternalServerError, nil, err)
+		if isBadRequestError(err) {
+			respondError(ctx, http.StatusBadRequest, err)
+			return
+		}
+		respondError(ctx, http.StatusInternalServerError, err)
 	}
 }

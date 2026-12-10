@@ -100,7 +100,7 @@ func TestPasskeyCredentialSummaryDoesNotExposeCredentialMaterial(t *testing.T) {
 			t.Fatalf("summary exposes %q: %s", forbidden, jsonText)
 		}
 	}
-	if summary.ID != 7 || summary.Name != "MacBook" || summary.DeviceInfo.Platform != "macOS" || len(summary.Transports) != 1 || summary.LastUsedAt == nil {
+	if summary.ID != 7 || summary.Name != "MacBook" || summary.DeviceInfo.Platform != "macOS" || len(summary.Transports) != 1 || summary.LastUsedAt == "" {
 		t.Fatalf("summary metadata is incomplete: %#v", summary)
 	}
 }

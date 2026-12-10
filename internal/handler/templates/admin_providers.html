@@ -241,7 +241,7 @@
 
   async function load() {
     try {
-      const providers = await request(app.dataset.listPath, { method: 'GET' });
+      const providers = (await request(app.dataset.listPath, { method: 'GET' })).items;
       render(providers || []);
     } catch (error) {
       setMessage(error.message);
@@ -290,7 +290,7 @@
 
     try {
       if (editing) {
-        await request(`${app.dataset.listPath}/${editing.id}`, { method: 'PUT', body: JSON.stringify(body) });
+        await request(`${app.dataset.listPath}/${editing.id}`, { method: 'PATCH', body: JSON.stringify(body) });
       } else {
         await request(app.dataset.listPath, { method: 'POST', body: JSON.stringify(body) });
       }
@@ -321,7 +321,7 @@
 
     if (editId) {
       try {
-        const providers = await request(app.dataset.listPath, { method: 'GET' });
+        const providers = (await request(app.dataset.listPath, { method: 'GET' })).items;
         const provider = (providers || []).find(item => String(item.id) === editId);
         if (provider) openEditor(provider);
       } catch (error) {

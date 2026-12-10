@@ -36,8 +36,8 @@ func TestOTPAuthURLContainsStandardParameters(t *testing.T) {
 }
 
 func TestOTPCredentialSummaryDoesNotExposeSecret(t *testing.T) {
-	now := time.Now()
-	summary := OTPCredentialSummary{ID: 1, Name: "Phone", LastUsedAt: &now, Created: now}
+	now := time.Now().UTC().Format(time.RFC3339)
+	summary := OTPCredentialSummary{ID: 1, Name: "Phone", LastUsedAt: now, Created: now}
 	encoded, err := json.Marshal(summary)
 	if err != nil {
 		t.Fatalf("marshal OTP summary: %v", err)
@@ -47,6 +47,8 @@ func TestOTPCredentialSummaryDoesNotExposeSecret(t *testing.T) {
 	}
 }
 
+// UpdateProfile 是 PATCH 语义：字段用指针区分"未提供"与"显式传值"。
+// 这里校验非法输入在触达数据库之前就被拒绝，因此每个用例都显式给满三个字段。
 func TestUpdateProfileRejectsInvalidValuesBeforeDatabase(t *testing.T) {
 	var users UserService
 	for _, params := range []struct {
@@ -56,11 +58,20 @@ func TestUpdateProfileRejectsInvalidValuesBeforeDatabase(t *testing.T) {
 		{phone: "13800138000", email: "not-an-email", nickname: "Little"},
 		{phone: "13800138000", email: "little@example.com", nickname: ""},
 	} {
+		phone, email, nickname := params.phone, params.email, params.nickname
 		_, err := users.UpdateProfile(t.Context(), 1, dto.ProfileUpdateParams{
-			Phone: params.phone, Email: params.email, Nickname: params.nickname,
+			Phone: &phone, Email: &email, Nickname: &nickname,
 		})
 		if err == nil {
 			t.Fatalf("UpdateProfile accepted invalid values: %#v", params)
 		}
+	}
+}
+
+// 空 PATCH 没有任何字段，属于无意义请求，必须在触库前拒绝。
+func TestUpdateProfileRejectsEmptyPatch(t *testing.T) {
+	var users UserService
+	if _, err := users.UpdateProfile(t.Context(), 1, dto.ProfileUpdateParams{}); err == nil {
+		t.Fatal("UpdateProfile accepted an empty patch")
 	}
 }

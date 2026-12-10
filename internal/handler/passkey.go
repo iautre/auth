@@ -9,14 +9,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/iautre/auth/internal/service"
-	"github.com/iautre/auth/pkg/dto"
 	"github.com/iautre/gowk"
 )
 
 type PasskeyHandler struct{}
 
 type passkeyFinishRequest struct {
-	FlowToken  string                    `json:"flow_token" binding:"required"`
+	// FlowToken 可来自 URL 的 :id，也可来自 body；因此不在 binding 层标记 required，
+	// 由 bindPasskeyFinish 在合并两处来源后统一校验。
+	FlowToken  string                    `json:"flow_token"`
 	Credential json.RawMessage           `json:"credential" binding:"required"`
 	DeviceInfo service.PasskeyDeviceInfo `json:"device_info"`
 }
@@ -29,112 +30,125 @@ func NewPasskeyHandler() *PasskeyHandler {
 	return &PasskeyHandler{}
 }
 
-func (p *PasskeyHandler) Status(ctx *gin.Context) {
-	userID := gowk.LoginId(ctx)
-	if userID <= 0 {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("login required"))
-		return
-	}
-	var passkeys service.PasskeyService
-	enabled, err := passkeys.Status(ctx, userID)
-	if err != nil {
-		gowk.Response(ctx, http.StatusInternalServerError, nil, err)
-		return
-	}
-	gowk.Response(ctx, http.StatusOK, map[string]bool{"has_passkey": enabled}, nil)
-}
-
 func (p *PasskeyHandler) Credentials(ctx *gin.Context) {
 	userID := gowk.LoginId(ctx)
 	if userID <= 0 {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("login required"))
+		respondError(ctx, http.StatusUnauthorized, nil)
 		return
 	}
 	var passkeys service.PasskeyService
 	credentials, err := passkeys.ListCredentials(ctx, userID)
 	if err != nil {
-		gowk.Response(ctx, http.StatusInternalServerError, nil, gowk.NewError("failed to list passkey credentials"))
+		respondError(ctx, http.StatusInternalServerError, err)
 		return
 	}
-	gowk.Response(ctx, http.StatusOK, credentials, nil)
+	respondList(ctx, credentials, int64(len(credentials)))
 }
 
-func (p *PasskeyHandler) DeleteCredential(ctx *gin.Context) {
+// GetCredential 是 GET /api/v1/users/me/passkey-credentials/:id：
+// 返回注册成功后 201 的 Location 所指向的那个凭据。
+func (p *PasskeyHandler) GetCredential(ctx *gin.Context) {
 	userID := gowk.LoginId(ctx)
 	if userID <= 0 {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("login required"))
+		respondError(ctx, http.StatusUnauthorized, nil)
 		return
 	}
 	credentialID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
 	if err != nil || credentialID <= 0 {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("invalid passkey credential"))
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("无效的通行密钥"))
 		return
 	}
 	var passkeys service.PasskeyService
-	deleted, err := passkeys.DeleteCredential(ctx, userID, credentialID)
-	if errors.Is(err, service.ErrLastAuthenticationMethod) {
-		gowk.Response(ctx, http.StatusConflict, nil, service.ErrLastAuthenticationMethod)
-		return
-	}
+	credential, found, err := passkeys.GetCredential(ctx, userID, credentialID)
 	if err != nil {
-		gowk.Response(ctx, http.StatusInternalServerError, nil, gowk.NewError("failed to delete passkey credential"))
+		respondError(ctx, http.StatusInternalServerError, err)
 		return
 	}
-	if !deleted {
-		gowk.Response(ctx, http.StatusNotFound, nil, gowk.NewError("passkey credential not found"))
-		return
-	}
-	gowk.Response(ctx, http.StatusOK, map[string]string{"message": "passkey deleted"}, nil)
-}
-
-func (p *PasskeyHandler) UpdateCredentialName(ctx *gin.Context) {
-	userID := gowk.LoginId(ctx)
-	if userID <= 0 {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("login required"))
-		return
-	}
-	credentialID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
-	if err != nil || credentialID <= 0 {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("无效的通行密钥"))
-		return
-	}
-	var request passkeyNameRequest
-	if err := ctx.ShouldBindJSON(&request); err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("请填写通行密钥名称"))
-		return
-	}
-	name := strings.TrimSpace(request.Name)
-	if name == "" {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("请填写通行密钥名称"))
-		return
-	}
-	if len([]rune(name)) > 50 {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("通行密钥名称不能超过 50 个字符"))
-		return
-	}
-	var passkeys service.PasskeyService
-	credential, updated, err := passkeys.UpdateCredentialName(ctx, userID, credentialID, name)
-	if err != nil {
-		gowk.Response(ctx, http.StatusInternalServerError, nil, gowk.NewError("更新通行密钥名称失败"))
-		return
-	}
-	if !updated {
-		gowk.Response(ctx, http.StatusNotFound, nil, gowk.NewError("通行密钥不存在"))
+	if !found {
+		respondError(ctx, http.StatusNotFound, gowk.NewError("通行密钥不存在"))
 		return
 	}
 	gowk.Response(ctx, http.StatusOK, credential, nil)
 }
 
+func (p *PasskeyHandler) DeleteCredential(ctx *gin.Context) {
+	userID := gowk.LoginId(ctx)
+	if userID <= 0 {
+		respondError(ctx, http.StatusUnauthorized, nil)
+		return
+	}
+	credentialID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil || credentialID <= 0 {
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("无效的通行密钥"))
+		return
+	}
+	var passkeys service.PasskeyService
+	deleted, err := passkeys.DeleteCredential(ctx, userID, credentialID)
+	if errors.Is(err, service.ErrLastAuthenticationMethod) {
+		respondError(ctx, http.StatusConflict, err)
+		return
+	}
+	if err != nil {
+		respondError(ctx, http.StatusInternalServerError, err)
+		return
+	}
+	if !deleted {
+		respondError(ctx, http.StatusNotFound, gowk.NewError("通行密钥不存在"))
+		return
+	}
+	respondNoContent(ctx)
+}
+
+func (p *PasskeyHandler) UpdateCredentialName(ctx *gin.Context) {
+	userID := gowk.LoginId(ctx)
+	if userID <= 0 {
+		respondError(ctx, http.StatusUnauthorized, nil)
+		return
+	}
+	credentialID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil || credentialID <= 0 {
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("无效的通行密钥"))
+		return
+	}
+	var request passkeyNameRequest
+	if err := ctx.ShouldBindJSON(&request); err != nil {
+		respondInvalidBody(ctx)
+		return
+	}
+	name := strings.TrimSpace(request.Name)
+	if name == "" {
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("请填写通行密钥名称"))
+		return
+	}
+	if len([]rune(name)) > 50 {
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("通行密钥名称不能超过 50 个字符"))
+		return
+	}
+	var passkeys service.PasskeyService
+	credential, updated, err := passkeys.UpdateCredentialName(ctx, userID, credentialID, name)
+	if err != nil {
+		respondError(ctx, http.StatusInternalServerError, err)
+		return
+	}
+	if !updated {
+		respondError(ctx, http.StatusNotFound, gowk.NewError("通行密钥不存在"))
+		return
+	}
+	gowk.Response(ctx, http.StatusOK, credential, nil)
+}
+
+// RegisterBegin 是 POST /users/me/passkey-enrollments：创建注册流程，返回
+// WebAuthn 选项与流程 id。凭据尚未创建，因此回 200；凭据由 RegisterFinish 创建。
 func (p *PasskeyHandler) RegisterBegin(ctx *gin.Context) {
 	userID := gowk.LoginId(ctx)
 	if userID <= 0 {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("login required"))
+		respondError(ctx, http.StatusUnauthorized, nil)
 		return
 	}
 	var passkeys service.PasskeyService
 	result, err := passkeys.BeginRegistration(ctx, userID)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		writePasskeyFlowError(ctx, err)
 		return
 	}
 	gowk.Response(ctx, http.StatusOK, result, nil)
@@ -143,7 +157,7 @@ func (p *PasskeyHandler) RegisterBegin(ctx *gin.Context) {
 func (p *PasskeyHandler) RegisterFinish(ctx *gin.Context) {
 	userID := gowk.LoginId(ctx)
 	if userID <= 0 {
-		gowk.Response(ctx, http.StatusUnauthorized, nil, gowk.NewError("login required"))
+		respondError(ctx, http.StatusUnauthorized, nil)
 		return
 	}
 	request, ok := bindPasskeyFinish(ctx)
@@ -153,17 +167,19 @@ func (p *PasskeyHandler) RegisterFinish(ctx *gin.Context) {
 	var passkeys service.PasskeyService
 	credential, err := passkeys.FinishRegistration(ctx, userID, request.FlowToken, request.Credential, request.DeviceInfo)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		writePasskeyFlowError(ctx, err)
 		return
 	}
-	gowk.Response(ctx, http.StatusOK, credential, nil)
+	respondCreated(ctx, credential, apiLocation(ctx, "/users/me/passkey-credentials/"+strconv.FormatInt(credential.ID, 10)))
 }
 
+// LoginBegin 生成 WebAuthn 断言挑战。挑战是一次性参数而非可寻址资源，
+// 用 200 返回；认证成功后创建的是会话，由 LoginFinish 返回 201 + Location /sessions/current。
 func (p *PasskeyHandler) LoginBegin(ctx *gin.Context) {
 	var passkeys service.PasskeyService
 	result, err := passkeys.BeginLogin(ctx)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		writePasskeyFlowError(ctx, err)
 		return
 	}
 	gowk.Response(ctx, http.StatusOK, result, nil)
@@ -177,27 +193,39 @@ func (p *PasskeyHandler) LoginFinish(ctx *gin.Context) {
 	var passkeys service.PasskeyService
 	user, err := passkeys.FinishLogin(ctx, request.FlowToken, request.Credential)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		// 断言校验失败、挑战过期都属于"这次认证没通过"，返回 401 让客户端重试认证，
+		// 而不是 400 让人误以为是请求体写法有误。
+		respondError(ctx, http.StatusUnauthorized, gowk.NewError("通行密钥认证失败，请重试"))
 		return
 	}
-	token, err := gowk.Login(ctx, user.ID)
-	if err != nil {
-		gowk.Response(ctx, http.StatusInternalServerError, nil, err)
-		return
+	respondSession(ctx, user)
+}
+
+// writePasskeyFlowError 映射 WebAuthn 流程错误：
+// 挑战不存在/已过期 404、attestation 或参数问题 400、其余 500。
+func writePasskeyFlowError(ctx *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrChallengeInvalid):
+		respondError(ctx, http.StatusNotFound, err)
+	case isBadRequestError(err):
+		respondError(ctx, http.StatusBadRequest, err)
+	default:
+		respondError(ctx, http.StatusInternalServerError, err)
 	}
-	gowk.Response(ctx, http.StatusOK, dto.LoginRes{
-		Token:      token,
-		UserId:     user.ID,
-		Nickname:   user.Nickname.String,
-		Avatar:     user.Avatar.String,
-		IsVerified: user.IsVerified.Bool,
-	}, nil)
 }
 
 func bindPasskeyFinish(ctx *gin.Context) (*passkeyFinishRequest, bool) {
 	var request passkeyFinishRequest
 	if err := ctx.ShouldBindJSON(&request); err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		respondInvalidBody(ctx)
+		return nil, false
+	}
+	// 挑战标识优先取 URL 里的 :id（REST 子资源语义），body 的 flow_token 作兼容回退。
+	if id := ctx.Param("id"); id != "" {
+		request.FlowToken = id
+	}
+	if request.FlowToken == "" {
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("缺少认证挑战 id"))
 		return nil, false
 	}
 	return &request, true
@@ -213,7 +241,7 @@ func BrowserSameOrigin(ctx *gin.Context) {
 		return
 	}
 	if err := service.ValidateBrowserOrigin(origin); err != nil {
-		gowk.Response(ctx, http.StatusForbidden, nil, gowk.NewError("request origin is not allowed"))
+		respondError(ctx, http.StatusForbidden, gowk.NewError("请求来源不被允许"))
 		return
 	}
 	ctx.Next()

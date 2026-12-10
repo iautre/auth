@@ -14,7 +14,6 @@ import (
 	"time"
 
 	db2 "github.com/iautre/auth/internal/db"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -24,6 +23,14 @@ const (
 	verificationDailyLimit   = 10
 	verificationMaxAttempts  = 5
 )
+
+// VerificationCodeTTLSeconds 把验证码有效期暴露给 HTTP 层，避免下发响应里
+// 硬编码 600 秒——一旦 TTL 调整，响应里的 expires_in 就会与实际不符。
+func VerificationCodeTTLSeconds() int64 { return int64(verificationCodeTTL / time.Second) }
+
+// VerificationResendSeconds 是同一目标两次发送之间的最小间隔。
+// 触发频率限制时用它填 429 的 Retry-After，客户端据此知道什么时候能重试。
+func VerificationResendSeconds() int64 { return int64(verificationResendWindow / time.Second) }
 
 // ChannelEmail 是验证码唯一的发送通道。
 // auth_verification_code 仍保留 channel 列（后续可能重新支持短信），写库时固定填这个值。
@@ -123,7 +130,7 @@ func (s *VerificationService) Verify(ctx context.Context, email, purpose, code s
 		Purpose: purpose,
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if isNoRows(err) {
 			return ErrCodeInvalid
 		}
 		return err

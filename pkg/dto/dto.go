@@ -12,10 +12,10 @@ type LoginParams struct {
 // Login response
 type LoginRes struct {
 	Token      string `json:"token"`
-	UserId     int64  `json:"userId"`
+	UserId     int64  `json:"user_id"`
 	Nickname   string `json:"nickname"`
 	Avatar     string `json:"avatar,omitempty"`
-	IsVerified bool   `json:"isVerified"`
+	IsVerified bool   `json:"is_verified"`
 }
 
 // User response (excludes sensitive data)
@@ -26,16 +26,29 @@ type UserRes struct {
 	Nickname    string `json:"nickname"`
 	Group       string `json:"group"`
 	Avatar      string `json:"avatar,omitempty"`
-	IsVerified  bool   `json:"isVerified"`
+	IsVerified  bool   `json:"is_verified"`
 	Enabled     bool   `json:"enabled"`
-	LastLoginAt string `json:"lastLoginAt,omitempty"`
+	HasPasskey  bool   `json:"has_passkey"`
+	LastLoginAt string `json:"last_login_at,omitempty"`
 	Created     string `json:"created"`
 }
 
+// ProfileUpdateParams 是 PATCH /users/me 的请求体。
+// 字段全部用指针：PATCH 是局部更新，未传的字段保持原值，不能用 required
+// 强制三件套齐全，否则只改昵称也会被 400 拦住。
 type ProfileUpdateParams struct {
-	Phone    string `json:"phone" binding:"required"`
-	Email    string `json:"email" binding:"required"`
-	Nickname string `json:"nickname" binding:"required"`
+	Phone    *string `json:"phone"`
+	Email    *string `json:"email"`
+	Nickname *string `json:"nickname"`
+}
+
+// SessionRes 是 GET /sessions/current 的表示。
+// 不含 token：调用方本来就持有它，重复下发只会扩大泄露面。
+// 时间统一 RFC 3339 UTC，未知则省略字段。
+type SessionRes struct {
+	UserID    int64  `json:"user_id"`
+	CreatedAt string `json:"created_at,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 // SendVerificationCodeParams 请求下发一次性验证码。
@@ -56,9 +69,8 @@ type CodeRegisterParams struct {
 	Code   string `json:"code" binding:"required,len=6"`
 }
 
-// IdentityProviderParams 新增/编辑第三方 OIDC provider。
-// Name 仅在创建时生效（创建后不可改名，因为 auth_identity.provider 存的就是它），
-// ClientSecret 更新时留空表示保持原值。
+// IdentityProviderParams 新增第三方 OIDC provider。
+// Name 创建后不可改（auth_identity.provider 存的就是它），ClientSecret 必填。
 type IdentityProviderParams struct {
 	Name         string `json:"name" binding:"max=32"`
 	Label        string `json:"label" binding:"required,min=1,max=50"`
@@ -68,6 +80,18 @@ type IdentityProviderParams struct {
 	Scopes       string `json:"scopes,omitempty" binding:"max=255"`
 	AutoRegister *bool  `json:"auto_register,omitempty"`
 	Enabled      *bool  `json:"enabled,omitempty"`
+}
+
+// IdentityProviderUpdateParams 是 PATCH /identity-providers/:id 的请求体。
+// 全部字段可选：未提供的字段保持库内值，因此不能用创建时的 required 约束。
+type IdentityProviderUpdateParams struct {
+	Label        *string `json:"label" binding:"omitempty,min=1,max=50"`
+	Issuer       *string `json:"issuer" binding:"omitempty,max=500"`
+	ClientID     *string `json:"client_id" binding:"omitempty,max=255"`
+	ClientSecret *string `json:"client_secret" binding:"omitempty,max=500"`
+	Scopes       *string `json:"scopes" binding:"omitempty,max=255"`
+	AutoRegister *bool   `json:"auto_register"`
+	Enabled      *bool   `json:"enabled"`
 }
 
 // IdentityProviderRes 是第三方 provider 的管理侧视图。
@@ -146,18 +170,21 @@ type OAuth2TokenResponse struct {
 	IDToken string `json:"id_token,omitempty"` // OpenID Connect ID Token
 }
 
+// OAuth2ClientResponse 是对外的 client 表示。三个集合字段用 []string：
+// 库里存的是 JSON 文本，但响应必须回数组——请求传数组、响应回字符串
+// （"[\"https://…\"]"）会让每个客户端都得二次解析，是典型的往返不对称。
 type OAuth2ClientResponse struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Secret          string `json:"secret,omitempty"`
-	RedirectURIs    string `json:"redirect_uris"`
-	Scopes          string `json:"scopes"`
-	GrantTypes      string `json:"grant_types"`
-	AccessTokenTTL  int64  `json:"access_token_ttl"`
-	RefreshTokenTTL int64  `json:"refresh_token_ttl"`
-	Created         string `json:"created"`
-	Updated         string `json:"updated"`
-	Enabled         bool   `json:"enabled"` // true = active, false = disabled
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Secret          string   `json:"secret,omitempty"`
+	RedirectURIs    []string `json:"redirect_uris"`
+	Scopes          []string `json:"scopes"`
+	GrantTypes      []string `json:"grant_types"`
+	AccessTokenTTL  int64    `json:"access_token_ttl"`
+	RefreshTokenTTL int64    `json:"refresh_token_ttl"`
+	Created         string   `json:"created"`
+	Updated         string   `json:"updated"`
+	Enabled         bool     `json:"enabled"` // true = active, false = disabled
 }
 
 // OAuth Client Management DTOs
@@ -172,8 +199,10 @@ type OAuth2ClientCreateParams struct {
 	RefreshTokenTTL int64    `json:"refresh_token_ttl" binding:"omitempty,min=3600"` // 留空或 0 用服务端默认 30 天
 }
 
+// OAuth2ClientUpdateParams 是 PATCH /oauth-clients/:id 的请求体。
+// 不含 id：资源标识只来自路径，body 里重复给 id 既多余又会出现"body 与路径不一致"
+// 的歧义，历史上更因为标了 required 导致只发 name 就被 400 拒绝。
 type OAuth2ClientUpdateParams struct {
-	ID           string   `json:"id" binding:"required"`
 	Name         string   `json:"name,omitempty" binding:"omitempty,min=2,max=100"`
 	Secret       string   `json:"secret,omitempty" binding:"omitempty,min=16,max=128"`
 	RedirectURIs []string `json:"redirect_uris,omitempty" binding:"omitempty,min=1"`

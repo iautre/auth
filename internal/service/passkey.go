@@ -21,7 +21,6 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	webauthn "github.com/go-webauthn/webauthn/webauthn"
-	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -31,14 +30,21 @@ const (
 	passkeyNameMaxLength   = 50
 )
 
+// ErrChallengeInvalid 表示 WebAuthn 挑战不存在、已被消费或已过期。
+// 与"attestation 内容不合法"区分开：前者 404（流程没了），后者 400（请求有问题）。
+var ErrChallengeInvalid = errors.New("认证挑战不存在或已过期，请重新开始")
+
 type PasskeyService struct {
 	BaseService
 }
 
+// PasskeyBeginResult 是"注册/认证流程"这个资源的表示。
+// id 就是随后 POST .../enrollments/{id}/confirm 或 .../authentications/{id}/verify
+// 里的那个 id——它是流程标识，不是凭据标识，所以不能挂在凭据集合下。
 type PasskeyBeginResult struct {
+	ID        string `json:"id"`
 	Options   any    `json:"options"`
-	FlowToken string `json:"flow_token"`
-	ExpiresAt int64  `json:"expires_at"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 type PasskeyCredentialSummary struct {
@@ -49,8 +55,9 @@ type PasskeyCredentialSummary struct {
 	Attachment     string            `json:"attachment"`
 	BackupEligible bool              `json:"backup_eligible"`
 	BackupState    bool              `json:"backup_state"`
-	LastUsedAt     *time.Time        `json:"last_used_at"`
-	Created        time.Time         `json:"created"`
+	// 时间统一 RFC 3339 UTC 字符串，未发生过则省略字段（不返回零值/null）。
+	LastUsedAt string `json:"last_used_at,omitempty"`
+	Created    string `json:"created"`
 }
 
 type PasskeyDeviceInfo struct {
@@ -118,6 +125,31 @@ func (s *PasskeyService) ListCredentials(ctx context.Context, userID int64) ([]P
 	return credentials, nil
 }
 
+// GetCredential 读取当前用户名下的单个凭据。
+// 创建凭据的 201 响应带 Location /users/me/passkey-credentials/{id}，
+// 该地址必须能 GET 到对应表示，否则 Location 指的就是一个 404。
+// 只按 user_id 过滤，别人的凭据一律视为不存在（不区分"没权限"和"没有"）。
+func (s *PasskeyService) GetCredential(ctx context.Context, userID, credentialID int64) (PasskeyCredentialSummary, bool, error) {
+	if userID <= 0 || credentialID <= 0 {
+		return PasskeyCredentialSummary{}, false, gowk.NewError("invalid passkey credential")
+	}
+	records, err := s.getQueries(ctx).ListPasskeyCredentialsByUser(ctx, userID)
+	if err != nil {
+		return PasskeyCredentialSummary{}, false, fmt.Errorf("list passkey credentials: %w", err)
+	}
+	for _, record := range records {
+		if record.ID != credentialID {
+			continue
+		}
+		credential, err := passkeyCredentialSummary(record)
+		if err != nil {
+			return PasskeyCredentialSummary{}, false, err
+		}
+		return credential, true, nil
+	}
+	return PasskeyCredentialSummary{}, false, nil
+}
+
 func (s *PasskeyService) DeleteCredential(ctx context.Context, userID, credentialID int64) (bool, error) {
 	if userID <= 0 || credentialID <= 0 {
 		return false, gowk.NewError("invalid passkey credential")
@@ -150,7 +182,7 @@ func (s *PasskeyService) UpdateCredentialName(ctx context.Context, userID, crede
 	record, err := s.getQueries(ctx).UpdatePasskeyCredentialName(ctx, db2.UpdatePasskeyCredentialNameParams{
 		ID: credentialID, UserID: userID, Name: name,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
+	if isNoRows(err) {
 		return PasskeyCredentialSummary{}, false, nil
 	}
 	if err != nil {
@@ -188,7 +220,7 @@ func (s *PasskeyService) BeginRegistration(ctx context.Context, userID int64) (*
 	if err != nil {
 		return nil, err
 	}
-	return &PasskeyBeginResult{Options: creation, FlowToken: flowToken, ExpiresAt: expiresAt.Unix()}, nil
+	return &PasskeyBeginResult{ID: flowToken, Options: creation, ExpiresAt: expiresAt.UTC().Format(time.RFC3339)}, nil
 }
 
 func (s *PasskeyService) FinishRegistration(ctx context.Context, userID int64, flowToken string, credentialJSON []byte, deviceInfo PasskeyDeviceInfo) (PasskeyCredentialSummary, error) {
@@ -261,7 +293,7 @@ func (s *PasskeyService) BeginLogin(ctx context.Context) (*PasskeyBeginResult, e
 	if err != nil {
 		return nil, err
 	}
-	return &PasskeyBeginResult{Options: assertion, FlowToken: flowToken, ExpiresAt: expiresAt.Unix()}, nil
+	return &PasskeyBeginResult{ID: flowToken, Options: assertion, ExpiresAt: expiresAt.UTC().Format(time.RFC3339)}, nil
 }
 
 func (s *PasskeyService) FinishLogin(ctx context.Context, flowToken string, credentialJSON []byte) (db2.AuthUser, error) {
@@ -390,10 +422,9 @@ func passkeyCredentialSummary(record db2.AuthPasskeyCredential) (PasskeyCredenti
 	if transports == nil {
 		transports = []string{}
 	}
-	var lastUsedAt *time.Time
+	lastUsedAt := ""
 	if record.LastUsedAt.Valid {
-		value := record.LastUsedAt.Time
-		lastUsedAt = &value
+		lastUsedAt = record.LastUsedAt.Time.UTC().Format(time.RFC3339)
 	}
 	var deviceInfo PasskeyDeviceInfo
 	if len(record.DeviceInfo) > 0 {
@@ -410,7 +441,7 @@ func passkeyCredentialSummary(record db2.AuthPasskeyCredential) (PasskeyCredenti
 		BackupEligible: record.BackupEligible,
 		BackupState:    record.BackupState,
 		LastUsedAt:     lastUsedAt,
-		Created:        record.Created.Time,
+		Created:        record.Created.Time.UTC().Format(time.RFC3339),
 	}, nil
 }
 
@@ -459,7 +490,12 @@ func (s *PasskeyService) storeChallenge(ctx context.Context, purpose string, use
 func (s *PasskeyService) consumeChallenge(ctx context.Context, token, purpose string) (*webauthn.SessionData, int64, error) {
 	record, err := s.getQueries(ctx).ConsumePasskeyChallenge(ctx, db2.ConsumePasskeyChallengeParams{Token: token, Purpose: purpose})
 	if err != nil {
-		return nil, 0, gowk.NewError("passkey challenge is invalid or expired")
+		// 挑战不存在/已消费/已过期都是"找不到这个流程"，交给 handler 映射 404；
+		// 数据库故障保持原始错误，避免把故障伪装成流程失效。
+		if isNoRows(err) {
+			return nil, 0, ErrChallengeInvalid
+		}
+		return nil, 0, err
 	}
 	var session webauthn.SessionData
 	if err := json.Unmarshal(record.SessionData, &session); err != nil {

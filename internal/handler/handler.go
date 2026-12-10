@@ -23,66 +23,69 @@ func NewUserHandler(ctx context.Context) *UserHandler {
 	return &UserHandler{}
 }
 
-func (u *UserHandler) Login(ctx *gin.Context) {
-	var params dto.LoginParams
-	if err := ctx.ShouldBind(&params); err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
-		return
-	}
-
-	var userService service.UserService
-	user, err := userService.Login(ctx, &params)
-	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
-		return
-	}
-
-	// 独立部署与包内嵌模式统一签发 gowk native token；OIDC ID Token 仅由 OAuth2/OIDC 流程签发。
-	token, err := gowk.Login(ctx, user.ID)
-	if err != nil {
-		gowk.Response(ctx, http.StatusInternalServerError, nil, err)
-		return
-	}
-
-	gowk.Response(ctx, http.StatusOK, dto.LoginRes{
-		Token:      token,
-		UserId:     user.ID,
-		Nickname:   user.Nickname.String,
-		Avatar:     user.Avatar.String,
-		IsVerified: user.IsVerified.Bool,
-	}, nil)
-}
-
 func (u *UserHandler) UserInfo(ctx *gin.Context) {
 	userId := gowk.LoginId(ctx)
 	var userService service.UserService
 	user, err := userService.GetById(ctx, userId)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		// token 验签通过但用户已不存在（被删除/停用）：身份不再有效，属于 401，
+		// 不是客户端把参数写错的 400。
+		respondError(ctx, http.StatusUnauthorized, gowk.NewError(constant.ErrInvalidToken))
 		return
 	}
 
-	gowk.Response(ctx, http.StatusOK, userResponse(user), nil)
+	res := userResponseWithPasskey(ctx, user)
+	gowk.Response(ctx, http.StatusOK, res, nil)
 }
 
-// ResetOTPCode generates new OTP secret for user (admin only)
-func (u *UserHandler) ResetOTPCode(ctx *gin.Context) {
-	userId, err := strconv.ParseInt(ctx.Param("userId"), 10, 64)
-	if err != nil || userId <= 0 {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("invalid user ID"))
+// GetUser 是 GET /api/v1/users/:id：管理员按 ID 读取单个用户。
+func (u *UserHandler) GetUser(ctx *gin.Context) {
+	userID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil || userID <= 0 {
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("无效的用户 ID"))
 		return
 	}
 	var userService service.UserService
-	newSecret, err := userService.ResetOTPCode(ctx, userId)
+	user, err := userService.GetById(ctx.Request.Context(), userID)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		// 只有"查不到"才是 404。此前任何错误都回 404，数据库故障会被伪装成
+		// "用户不存在"，运维按 404 排查永远找不到问题。
+		if isNoRows(err) {
+			respondError(ctx, http.StatusNotFound, service.ErrUserNotFound)
+			return
+		}
+		respondError(ctx, http.StatusInternalServerError, err)
+		return
+	}
+	gowk.Response(ctx, http.StatusOK, userResponseWithPasskey(ctx, user), nil)
+}
+
+// ResetOTPCode 是 POST /api/v1/users/:id/otp-credential-resets：管理员重置用户 OTP。
+// 这是一次性命令：删掉旧凭据、生成新密钥并回传，供管理员转交给用户重新绑定。
+// 新密钥本身不是可再次访问的资源（没有 Location 可指），所以按"已执行、结果在 body"
+// 返回 200，而不是伪装成 201 Created——后者必须给出能 GET 到的资源地址。
+func (u *UserHandler) ResetOTPCode(ctx *gin.Context) {
+	userID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil || userID <= 0 {
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("无效的用户 ID"))
+		return
+	}
+	var userService service.UserService
+	newSecret, err := userService.ResetOTPCode(ctx, userID)
+	if err != nil {
+		// 用户不存在是 404（此前一律 400，还会把 "sql: no rows in result set"
+		// 原样回给客户端）。
+		if isNoRows(err) || errors.Is(err, service.ErrUserNotFound) {
+			respondError(ctx, http.StatusNotFound, service.ErrUserNotFound)
+			return
+		}
+		respondError(ctx, http.StatusInternalServerError, err)
 		return
 	}
 
 	gowk.Response(ctx, http.StatusOK, map[string]interface{}{
-		"userId":    userId,
-		"newSecret": newSecret,
-		"message":   "OTP code reset successfully",
+		"user_id":    userID,
+		"new_secret": newSecret,
 	}, nil)
 }
 
@@ -406,17 +409,6 @@ func (o *OAuth2Handler) OIDCJwks(ctx *gin.Context) {
 	ctx.Abort()
 }
 
-// nativeToken mirrors gowk.Token JSON structure for Redis deserialization.
-type nativeToken struct {
-	Value     string `json:"value"`
-	LoginId   int64  `json:"loginId"`
-	Device    string `json:"device"`
-	Timeout   int64  `json:"timeout"`
-	CreatedAt int64  `json:"createdAt"`
-}
-
-const redisTokenPrefix = "ATOKEN_TOKEN_"
-
 // OAuth2ClientHandler handles OAuth2 client management HTTP requests
 type OAuth2ClientHandler struct {
 	clientService *service.OAuth2ClientService
@@ -433,41 +425,39 @@ func NewOAuth2ClientHandler(ctx context.Context) *OAuth2ClientHandler {
 func (h *OAuth2ClientHandler) CreateOAuth2Client(ctx *gin.Context) {
 	var params dto.OAuth2ClientCreateParams
 	if err := ctx.ShouldBindJSON(&params); err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		// validator 的报错含结构体路径，不能直接回给客户端。
+		respondInvalidBody(ctx)
 		return
 	}
 
 	client, err := h.clientService.CreateOAuth2Client(ctx, &params)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		writeClientError(ctx, err)
 		return
 	}
 
-	// gowk.Response 只把 200 视为成功，其它状态码会把 data 丢掉；而这里返回的
-	// secret 只回显一次，丢了就再也拿不回来，因此固定用 200。
-	gowk.Response(ctx, http.StatusOK, client, nil)
+	// 201 用 respondCreated，避免 gowk.Response(201,...) 丢掉只回显一次的 secret。
+	respondCreated(ctx, client, apiLocation(ctx, "/oauth-clients/"+client.ID))
 }
 
 // UpdateOAuth2Client updates an existing OAuth2 client
 func (h *OAuth2ClientHandler) UpdateOAuth2Client(ctx *gin.Context) {
 	clientID := ctx.Param("id")
 	if clientID == "" {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("client ID is required"))
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("缺少 client id"))
 		return
 	}
 
+	// 资源标识只取自路径，body 里不需要也不接受 id。
 	var params dto.OAuth2ClientUpdateParams
 	if err := ctx.ShouldBindJSON(&params); err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		respondInvalidBody(ctx)
 		return
 	}
 
-	// Set client ID from URL parameter
-	params.ID = clientID
-
-	client, err := h.clientService.UpdateOAuth2Client(ctx, &params)
+	client, err := h.clientService.UpdateOAuth2Client(ctx, clientID, &params)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		writeClientError(ctx, err)
 		return
 	}
 
@@ -478,13 +468,13 @@ func (h *OAuth2ClientHandler) UpdateOAuth2Client(ctx *gin.Context) {
 func (h *OAuth2ClientHandler) GetOAuth2Client(ctx *gin.Context) {
 	clientID := ctx.Param("id")
 	if clientID == "" {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("client ID is required"))
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("缺少 client id"))
 		return
 	}
 
 	client, err := h.clientService.GetOAuth2Client(ctx, clientID)
 	if err != nil {
-		gowk.Response(ctx, http.StatusNotFound, nil, err)
+		writeClientError(ctx, err)
 		return
 	}
 
@@ -493,52 +483,49 @@ func (h *OAuth2ClientHandler) GetOAuth2Client(ctx *gin.Context) {
 
 // ListOAuth2Clients lists all OAuth2 clients
 func (h *OAuth2ClientHandler) ListOAuth2Clients(ctx *gin.Context) {
-
 	response, err := h.clientService.ListOAuth2Clients(ctx)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		respondError(ctx, http.StatusInternalServerError, err)
 		return
 	}
 
-	gowk.Response(ctx, http.StatusOK, response, nil)
+	respondList(ctx, response, int64(len(response)))
 }
 
-// DeleteOAuth2Client soft deletes an OAuth2 client
+// DisableOAuth2Client 停用 client（软删除，保留记录以便审计）。
 func (h *OAuth2ClientHandler) DisableOAuth2Client(ctx *gin.Context) {
 	clientID := ctx.Param("id")
 	if clientID == "" {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("client ID is required"))
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("缺少 client id"))
 		return
 	}
 
-	err := h.clientService.DisableOAuth2Client(ctx, clientID)
+	client, err := h.clientService.DisableOAuth2Client(ctx, clientID)
 	if err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		writeClientError(ctx, err)
 		return
 	}
 
-	gowk.Response(ctx, http.StatusOK, gin.H{
-		"client_id": clientID,
-		"message":   "OAuth2 client disabled successfully",
-	}, nil)
+	// 返回 200 + 停用后的表示，而不是 204：记录仍然存在（软删除保留审计），
+	// 回 204 会让"资源已消失"和"资源仍在但已停用"两种状态无法区分。
+	gowk.Response(ctx, http.StatusOK, client, nil)
 }
 
 // RegenerateClientSecret generates a new secret for an OAuth2 client
 func (h *OAuth2ClientHandler) RegenerateClientSecret(ctx *gin.Context) {
 	clientID := ctx.Param("id")
 	if clientID == "" {
-		gowk.Response(ctx, http.StatusBadRequest, nil, gowk.NewError("client ID is required"))
+		respondError(ctx, http.StatusBadRequest, gowk.NewError("缺少 client id"))
 		return
 	}
 	newSecret := gowk.GenerateRandomString(64)
 	if _, err := h.clientService.RegenerateClientSecret(ctx, clientID, newSecret); err != nil {
-		gowk.Response(ctx, http.StatusBadRequest, nil, err)
+		writeClientError(ctx, err)
 		return
 	}
+	// 密钥轮换是一次命令式操作，没有生成新的可寻址资源；用 200 回传一次性密钥。
 	gowk.Response(ctx, http.StatusOK, map[string]interface{}{
 		"client_id":  clientID,
 		"new_secret": newSecret,
-		"message":    "Client secret regenerated successfully",
-		"warning":    "Please save this secret securely, it will not be shown again",
 	}, nil)
 }

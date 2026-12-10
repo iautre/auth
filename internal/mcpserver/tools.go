@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/iautre/auth/internal/service"
 	"github.com/iautre/auth/pkg/dto"
 	"github.com/iautre/gowk"
+	"github.com/jackc/pgx/v5/pgtype"
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -57,8 +59,18 @@ func (s *Server) userInfo(ctx context.Context, _ *mcp.CallToolRequest, _ struct{
 		Avatar:      user.Avatar.String,
 		IsVerified:  user.IsVerified.Bool,
 		Enabled:     user.Enabled,
-		LastLoginAt: user.LastLoginAt.Time.Format("2006-01-02T15:04:05Z"),
-		Created:     user.Created.Time.Format("2006-01-02T15:04:05Z"),
+		LastLoginAt: mcpTime(user.LastLoginAt),
+		Created:     mcpTime(user.Created),
 	})
 	return nil, out, err
+}
+
+// mcpTime 按 RFC 3339 UTC 输出时间，零值返回空串。
+// 不能用固定的 "2006-01-02T15:04:05Z"：其中的 Z 只是字面量，不会把时间
+// 转成 UTC，而且零值会输出成 0001-01-01T00:00:00Z 这种假时间。
+func mcpTime(ts pgtype.Timestamptz) string {
+	if !ts.Valid {
+		return ""
+	}
+	return ts.Time.UTC().Format(time.RFC3339)
 }

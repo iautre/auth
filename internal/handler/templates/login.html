@@ -178,6 +178,7 @@
 <body>
   <main id="login"
         data-login-path="{{.LoginPath}}"
+        data-session-path="{{.SessionPath}}"
         data-passkey-status-path="{{.PasskeyStatusPath}}"
         data-passkey-credentials-path="{{.PasskeyCredentialsPath}}"
         data-passkey-register-begin-path="{{.PasskeyRegisterBeginPath}}"
@@ -379,7 +380,7 @@
         const base = container.dataset.federatedBasePath;
         if (!base) return;
         try {
-          const providers = await requestJSON(container.dataset.federatedProvidersPath, { method: 'GET' });
+          const providers = (await requestJSON(container.dataset.federatedProvidersPath, { method: 'GET' })).items;
           if (!Array.isArray(providers) || providers.length === 0) return;
           const federatedReturnTo = container.dataset.returnTo;
           federatedEl.innerHTML = providers.map(provider => {
@@ -617,6 +618,8 @@
         ...options,
         headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
       });
+      // 204 No Content 没有响应体，成功即返回。
+      if (response.status === 204) return undefined;
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload.code !== 0) {
         throw new Error(payload.message || '操作失败，请重试');
@@ -667,7 +670,7 @@
       setLoginMessage('', false);
 
       try {
-        const loginResult = await requestJSON(container.dataset.loginPath, {
+        const loginResult = await requestJSON(container.dataset.sessionPath, {
           method: 'POST',
           body: JSON.stringify({
             account: form.elements.account.value.trim(),
@@ -721,9 +724,9 @@
         attempt.timeoutID = null;
         passkeyLogin.disabled = true;
         passkeyLogin.textContent = '正在登录…';
-        await requestJSON(container.dataset.passkeyLoginFinishPath, {
+        await requestJSON(container.dataset.passkeyLoginFinishPath + encodeURIComponent(begin.id) + '/verify', {
           method: 'POST',
-          body: JSON.stringify({ flow_token: begin.flow_token, credential: encodeCredential(credential) })
+          body: JSON.stringify({ credential: encodeCredential(credential) })
         });
         if (attempt.cancelled || passkeyLoginAttempt !== attempt) return;
         redirectToApplication();
@@ -790,10 +793,10 @@
         passkeyRegister.disabled = true;
         passkeyRegister.textContent = '正在保存…';
         passkeyRegister.classList.remove('secondary');
-        const createdCredential = await requestJSON(container.dataset.passkeyRegisterFinishPath, {
+        const createdCredential = await requestJSON(
+          container.dataset.passkeyRegisterFinishPath + encodeURIComponent(begin.id) + '/confirm', {
           method: 'POST',
           body: JSON.stringify({
-            flow_token: begin.flow_token,
             credential: encodeCredential(credential),
             device_info: deviceInfo
           })
