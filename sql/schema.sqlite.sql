@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS auth_oauth2_client
     redirect_uris     TEXT NOT NULL,
     scopes            TEXT NOT NULL,
     grant_types       TEXT NOT NULL,
+    device_id         TEXT NOT NULL DEFAULT '',
     access_token_ttl  BIGINT NOT NULL DEFAULT 3600,
     refresh_token_ttl BIGINT NOT NULL DEFAULT 2592000,
     enabled           BOOLEAN NOT NULL DEFAULT 1,

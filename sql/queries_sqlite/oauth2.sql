@@ -1,12 +1,12 @@
 -- SQLite variant of sql/queries/oauth2.sql (same semantics, dialect fixes only).
 
 -- name: CreateOAuth2Client :one
-INSERT INTO auth_oauth2_client (id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated)
-VALUES (:id, :name, :secret, :redirect_uris, :scopes, :grant_types, :access_token_ttl, :refresh_token_ttl, :enabled, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated;
+INSERT INTO auth_oauth2_client (id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated)
+VALUES (:id, :name, :secret, :redirect_uris, :scopes, :grant_types, :device_id, :access_token_ttl, :refresh_token_ttl, :enabled, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated;
 
 -- name: GetOAuth2Client :one
-SELECT id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
+SELECT id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
 FROM auth_oauth2_client
 WHERE id = :id;
 
@@ -27,17 +27,17 @@ SET name              = COALESCE(NULLIF(:name, ''), name),
     enabled           = CASE WHEN :enabled IS NULL THEN enabled ELSE :enabled END,
     updated           = CURRENT_TIMESTAMP
 WHERE id = :id
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated;
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated;
 
 -- name: UpdateOAuth2ClientSecret :one
 UPDATE auth_oauth2_client
 SET secret  = :secret,
     updated = CURRENT_TIMESTAMP
 WHERE id = :id
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated;
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated;
 
 -- name: ListOAuth2Client :many
-SELECT id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
+SELECT id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
 FROM auth_oauth2_client;
 
 -- name: CreateOAuth2AuthorizationCode :one

@@ -291,6 +291,7 @@ func convAuthOauth2Client(v dbsqlite.AuthOauth2Client) db.AuthOauth2Client {
 		RedirectUris:    v.RedirectUris,
 		Scopes:          v.Scopes,
 		GrantTypes:      v.GrantTypes,
+		DeviceID:        v.DeviceID,
 		AccessTokenTtl:  v.AccessTokenTtl,
 		RefreshTokenTtl: v.RefreshTokenTtl,
 		Enabled:         v.Enabled,
