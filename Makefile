@@ -91,8 +91,8 @@ push:
 # 本地触发 CNB 云端构建（双架构 amd64+arm64）并等待完成，再交给 restart 拉取部署。
 # CNB_BUILD_TOKEN 在 .env 配置（个人访问令牌，需 repo-cnb-trigger:rw 权限）。
 cnb-build:
-	@test -n "$(CNB_BUILD_TOKEN)" || { echo "❌ 请设置环境变量 CNB_BUILD_TOKEN"; exit 1; }
-	@bash scripts/cnb-build.sh
+	@test -n "$(CNB_BUILD_TOKEN)" || { echo "❌ 请先在 .env 配置 CNB_BUILD_TOKEN"; exit 1; }
+	@CNB_BUILD_TOKEN="$(CNB_BUILD_TOKEN)" bash scripts/cnb-build.sh
 
 # Run server（端口走环境变量 HTTP_SERVER_ADDR）
 run: build
