@@ -80,25 +80,12 @@ func accessTokenFormat() string {
 	}
 }
 
-// mqttClientAttrs 把 client 登记的设备标识映射成 EMQX 客户端属性。
-// EMQX 6.x 会读取 JWT 的 client_attrs claim，授权规则里用 ${client_attrs.device_id}
-// 引用；device_id 为空表示该 client 不用于 MQTT 授权，不写这个 claim。
-func mqttClientAttrs(deviceID string) map[string]string {
-	if deviceID == "" {
-		return nil
-	}
-	return map[string]string{"device_id": deviceID}
-}
-
 // signAccessToken 签一枚 RS256 JWT。
 //
 // sub 的取值：有用户时是用户 id，机器身份（client_credentials）时是 client_id。
 // aud 是 RFC 8707 的资源标识；为空则不写该 claim——此时 token 未绑定资源，
 // 需要 aud 的资源服务器会拒收，这是预期行为而不是缺陷。
-//
-// clientAttrs 写进 client_attrs claim（EMQX 6.x 的客户端属性），供资源服务器
-// 用 ${client_attrs.xxx} 组装主题；为空则不写。
-func (o *OAuth2Service) signAccessToken(ctx context.Context, clientID string, userID int64, scope, audience, jti string, clientAttrs map[string]string, issuedAt, expires time.Time) (string, error) {
+func (o *OAuth2Service) signAccessToken(ctx context.Context, clientID string, userID int64, scope, audience, jti string, issuedAt, expires time.Time) (string, error) {
 	key, kid, err := DefaultOIDCService().getRSAPrivateKey(ctx, jwkPurposeAccessToken)
 	if err != nil {
 		return "", err
@@ -122,9 +109,6 @@ func (o *OAuth2Service) signAccessToken(ctx context.Context, clientID string, us
 	}
 	if scope != "" {
 		payload["scope"] = scope
-	}
-	if len(clientAttrs) > 0 {
-		payload["client_attrs"] = clientAttrs
 	}
 	return signJWT(key, kid, AccessTokenJWTType, payload)
 }

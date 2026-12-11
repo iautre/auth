@@ -68,7 +68,6 @@ type AuthOauth2Client struct {
 	RedirectUris    string             `json:"redirect_uris"`
 	Scopes          string             `json:"scopes"`
 	GrantTypes      string             `json:"grant_types"`
-	DeviceID        string             `json:"device_id"`
 	AccessTokenTtl  int64              `json:"access_token_ttl"`
 	RefreshTokenTtl int64              `json:"refresh_token_ttl"`
 	Enabled         bool               `json:"enabled"`

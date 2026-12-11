@@ -196,7 +196,6 @@ func (q *Queries) CreateOAuth2Client(ctx context.Context, arg db.CreateOAuth2Cli
 		RedirectUris:    arg.RedirectUris,
 		Scopes:          arg.Scopes,
 		GrantTypes:      arg.GrantTypes,
-		DeviceID:        arg.DeviceID,
 		AccessTokenTtl:  arg.AccessTokenTtl,
 		RefreshTokenTtl: arg.RefreshTokenTtl,
 		Enabled:         arg.Enabled,

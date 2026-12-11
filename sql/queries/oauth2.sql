@@ -1,11 +1,11 @@
 -- name: CreateOAuth2Client :one
-INSERT INTO public.auth_oauth2_client (id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated;
+INSERT INTO public.auth_oauth2_client (id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated;
 
 
 -- name: GetOAuth2Client :one
-SELECT id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
+SELECT id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
 FROM public.auth_oauth2_client
 WHERE id = $1;
 
@@ -26,17 +26,17 @@ SET name              = COALESCE(NULLIF(sqlc.arg(name)::varchar, ''), name),
     enabled           = COALESCE(sqlc.narg(enabled)::boolean, enabled),
     updated           = NOW()
 WHERE id = sqlc.arg(id)
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated;
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated;
 
 -- name: UpdateOAuth2ClientSecret :one
 UPDATE public.auth_oauth2_client
 SET secret  = $2,
     updated = NOW()
 WHERE id = $1
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated;
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated;
 
 -- name: ListOAuth2Client :many
-SELECT id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
+SELECT id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
 FROM public.auth_oauth2_client;
 
 -- name: CreateOAuth2AuthorizationCode :one

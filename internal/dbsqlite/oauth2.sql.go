@@ -191,9 +191,9 @@ func (q *Queries) CreateOAuth2AuthorizationCode(ctx context.Context, arg CreateO
 
 const createOAuth2Client = `-- name: CreateOAuth2Client :one
 
-INSERT INTO auth_oauth2_client (id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
+INSERT INTO auth_oauth2_client (id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
 `
 
 type CreateOAuth2ClientParams struct {
@@ -203,7 +203,6 @@ type CreateOAuth2ClientParams struct {
 	RedirectUris    string `json:"redirect_uris"`
 	Scopes          string `json:"scopes"`
 	GrantTypes      string `json:"grant_types"`
-	DeviceID        string `json:"device_id"`
 	AccessTokenTtl  int64  `json:"access_token_ttl"`
 	RefreshTokenTtl int64  `json:"refresh_token_ttl"`
 	Enabled         bool   `json:"enabled"`
@@ -218,7 +217,6 @@ func (q *Queries) CreateOAuth2Client(ctx context.Context, arg CreateOAuth2Client
 		arg.RedirectUris,
 		arg.Scopes,
 		arg.GrantTypes,
-		arg.DeviceID,
 		arg.AccessTokenTtl,
 		arg.RefreshTokenTtl,
 		arg.Enabled,
@@ -231,7 +229,6 @@ func (q *Queries) CreateOAuth2Client(ctx context.Context, arg CreateOAuth2Client
 		&i.RedirectUris,
 		&i.Scopes,
 		&i.GrantTypes,
-		&i.DeviceID,
 		&i.AccessTokenTtl,
 		&i.RefreshTokenTtl,
 		&i.Enabled,
@@ -546,7 +543,7 @@ func (q *Queries) GetOAuth2AuthorizationCode(ctx context.Context, code string) (
 }
 
 const getOAuth2Client = `-- name: GetOAuth2Client :one
-SELECT id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
+SELECT id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
 FROM auth_oauth2_client
 WHERE id = ?1
 `
@@ -561,7 +558,6 @@ func (q *Queries) GetOAuth2Client(ctx context.Context, id string) (AuthOauth2Cli
 		&i.RedirectUris,
 		&i.Scopes,
 		&i.GrantTypes,
-		&i.DeviceID,
 		&i.AccessTokenTtl,
 		&i.RefreshTokenTtl,
 		&i.Enabled,
@@ -843,7 +839,7 @@ func (q *Queries) GetPendingOAuth2DeviceCodeByUserCode(ctx context.Context, user
 }
 
 const listOAuth2Client = `-- name: ListOAuth2Client :many
-SELECT id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
+SELECT id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
 FROM auth_oauth2_client
 `
 
@@ -863,7 +859,6 @@ func (q *Queries) ListOAuth2Client(ctx context.Context) ([]AuthOauth2Client, err
 			&i.RedirectUris,
 			&i.Scopes,
 			&i.GrantTypes,
-			&i.DeviceID,
 			&i.AccessTokenTtl,
 			&i.RefreshTokenTtl,
 			&i.Enabled,
@@ -984,7 +979,7 @@ SET name              = COALESCE(NULLIF(?1, ''), name),
     enabled           = CASE WHEN ?8 IS NULL THEN enabled ELSE ?8 END,
     updated           = CURRENT_TIMESTAMP
 WHERE id = ?9
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
 `
 
 type UpdateOAuth2ClientParams struct {
@@ -1020,7 +1015,6 @@ func (q *Queries) UpdateOAuth2Client(ctx context.Context, arg UpdateOAuth2Client
 		&i.RedirectUris,
 		&i.Scopes,
 		&i.GrantTypes,
-		&i.DeviceID,
 		&i.AccessTokenTtl,
 		&i.RefreshTokenTtl,
 		&i.Enabled,
@@ -1035,7 +1029,7 @@ UPDATE auth_oauth2_client
 SET secret  = ?1,
     updated = CURRENT_TIMESTAMP
 WHERE id = ?2
-RETURNING id, name, secret, redirect_uris, scopes, grant_types, device_id, access_token_ttl, refresh_token_ttl, enabled, created, updated
+RETURNING id, name, secret, redirect_uris, scopes, grant_types, access_token_ttl, refresh_token_ttl, enabled, created, updated
 `
 
 type UpdateOAuth2ClientSecretParams struct {
@@ -1053,7 +1047,6 @@ func (q *Queries) UpdateOAuth2ClientSecret(ctx context.Context, arg UpdateOAuth2
 		&i.RedirectUris,
 		&i.Scopes,
 		&i.GrantTypes,
-		&i.DeviceID,
 		&i.AccessTokenTtl,
 		&i.RefreshTokenTtl,
 		&i.Enabled,

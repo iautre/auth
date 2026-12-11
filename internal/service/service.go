@@ -340,7 +340,7 @@ func (o *OAuth2Service) resolveTokenTTL(ctx context.Context, clientID string) (i
 // generateAccessToken 生成并落库一枚 access token，返回 token 字符串。
 // audience 为空表示这次签发没有声明资源（RFC 8707 未启用或客户端没传），
 // 校验侧据此按「不绑定」处理，保持对历史 token 与旧客户端的兼容。
-func (o *OAuth2Service) generateAccessToken(ctx context.Context, clientID string, userID int64, scope pgtype.Text, audience string, ttl int64, clientAttrs ...map[string]string) (string, error) {
+func (o *OAuth2Service) generateAccessToken(ctx context.Context, clientID string, userID int64, scope pgtype.Text, audience string, ttl int64) (string, error) {
 	// jti 是 RFC 9068 §2.2 要求的 token 唯一标识。opaque 阶段就写库，
 	// 换成 JWT 后同一字段继续用，撤销与审计都按它定位，语义不用再迁一次。
 	jti := gowk.GenerateRandomString(32)
@@ -351,11 +351,7 @@ func (o *OAuth2Service) generateAccessToken(ctx context.Context, clientID string
 	// JWT 自包含并不免除落库义务——不存就做不到 revoke（RFC 7009 §2.1）。
 	accessToken := gowk.GenerateRandomString(64)
 	if accessTokenFormat() == accessTokenFormatJWT {
-		var attrs map[string]string
-		if len(clientAttrs) > 0 {
-			attrs = clientAttrs[0]
-		}
-		signed, err := o.signAccessToken(ctx, clientID, userID, scope.String, audience, jti, attrs, issuedAt, expires)
+		signed, err := o.signAccessToken(ctx, clientID, userID, scope.String, audience, jti, issuedAt, expires)
 		if err != nil {
 			return "", fmt.Errorf("failed to sign access token: %w", err)
 		}
@@ -632,7 +628,7 @@ func (o *OAuth2Service) handleClientCredentialsGrant(ctx context.Context, req *d
 	if err != nil {
 		return nil, err
 	}
-	accessToken, err := o.generateAccessToken(ctx, client.ID, 0, scope, audience, accessTTL, mqttClientAttrs(client.DeviceID))
+	accessToken, err := o.generateAccessToken(ctx, client.ID, 0, scope, audience, accessTTL)
 	if err != nil {
 		return nil, err
 	}
