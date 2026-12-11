@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -342,10 +341,26 @@ func (o *OAuth2Service) resolveTokenTTL(ctx context.Context, clientID string) (i
 // audience 为空表示这次签发没有声明资源（RFC 8707 未启用或客户端没传），
 // 校验侧据此按「不绑定」处理，保持对历史 token 与旧客户端的兼容。
 func (o *OAuth2Service) generateAccessToken(ctx context.Context, clientID string, userID int64, scope pgtype.Text, audience string, ttl int64) (string, error) {
+	// jti 是 RFC 9068 §2.2 要求的 token 唯一标识。opaque 阶段就写库，
+	// 换成 JWT 后同一字段继续用，撤销与审计都按它定位，语义不用再迁一次。
+	jti := gowk.GenerateRandomString(32)
+	issuedAt := time.Now()
+	expires := issuedAt.Add(time.Duration(ttl) * time.Second)
+
+	// 两种格式都落库：撤销、introspect、at_hash 全部依赖这条记录。
+	// JWT 自包含并不免除落库义务——不存就做不到 revoke（RFC 7009 §2.1）。
 	accessToken := gowk.GenerateRandomString(64)
-	expires := time.Now().Add(time.Duration(ttl) * time.Second)
+	if accessTokenFormat() == accessTokenFormatJWT {
+		signed, err := o.signAccessToken(ctx, clientID, userID, scope.String, audience, jti, issuedAt, expires)
+		if err != nil {
+			return "", fmt.Errorf("failed to sign access token: %w", err)
+		}
+		accessToken = signed
+	}
+
 	if _, err := o.getQueries(ctx).CreateOAuth2Token(ctx, db2.CreateOAuth2TokenParams{
 		AccessToken: accessToken,
+		Jti:         pgtype.Text{String: jti, Valid: true},
 		TokenType:   "Bearer",
 		ClientID:    clientID,
 		UserID:      userID,
@@ -409,6 +424,8 @@ func (o *OAuth2Service) ExchangeToken(ctx context.Context, req *dto.OAuth2TokenR
 		return o.handleClientCredentialsGrant(ctx, req)
 	case "urn:ietf:params:oauth:grant-type:device_code":
 		return o.handleDeviceCodeGrant(ctx, req)
+	case GrantTypeTokenExchange:
+		return o.handleTokenExchangeGrant(ctx, req)
 	default:
 		return nil, newOAuthError(OAuthErrUnsupportedGrantType, "unsupported grant_type: "+req.GrantType, http.StatusBadRequest)
 	}
@@ -617,6 +634,110 @@ func (o *OAuth2Service) handleClientCredentialsGrant(ctx context.Context, req *d
 	}, nil
 }
 
+// handleTokenExchangeGrant 实现 RFC 8693 token exchange：用一枚已有凭据
+// （登录会话 token 或 access token）换一枚绑定到指定资源的短效 access token。
+//
+// 存在理由：MQTT 认证改为纯 JWT（EMQX 的 jwt 认证器 + JWKS 验签），
+// 而人的登录会话 token 是 opaque 的，EMQX 无法离线验证。客户端用本授予类型
+// 换一枚 aud 指向 MQTT 资源的 JWT，就不需要任何私有的认证回调端点。
+//
+// 三条约束：subject_token 必须有效；audience/resource 必填（否则换出来的
+// token 没有资源绑定，资源服务器会拒收）；scope 只能收窄不能放大。
+func (o *OAuth2Service) handleTokenExchangeGrant(ctx context.Context, req *dto.OAuth2TokenRequest) (*dto.OAuth2TokenResponse, error) {
+	if req.SubjectToken == "" {
+		return nil, invalidRequest("subject_token is required")
+	}
+	switch req.SubjectTokenType {
+	case "", TokenTypeAccessToken:
+	default:
+		return nil, invalidRequest("unsupported subject_token_type")
+	}
+	if req.RequestedTokenType != "" && req.RequestedTokenType != TokenTypeAccessToken {
+		return nil, invalidRequest("unsupported requested_token_type")
+	}
+
+	audience, err := normalizeResource(firstNonEmpty(req.Audience, req.Resource))
+	if err != nil {
+		return nil, err
+	}
+	if audience == "" {
+		return nil, invalidRequest("audience or resource is required")
+	}
+
+	// 主体解析：先看是否登录会话 token（人），再看是否已签发的 access token（应用或人）。
+	var (
+		userID       int64
+		subjectCID   string
+		subjectScope string
+	)
+	if session, err := gowk.LoadToken(ctx, req.SubjectToken); err == nil {
+		userID = session.LoginId
+	} else if subject, err := o.ValidateAccessToken(ctx, req.SubjectToken); err == nil {
+		userID = subject.UserID
+		subjectCID = subject.ClientID
+		subjectScope = subject.Scope.String
+	} else {
+		return nil, invalidGrant("subject_token is invalid or expired")
+	}
+
+	clientID := firstNonEmpty(req.ClientID, subjectCID)
+	if clientID == "" {
+		// 会话 token 本身不携带 client 身份，必须由调用方声明。
+		return nil, invalidRequest("client_id is required")
+	}
+	client, err := o.authenticateClient(ctx, clientID, req.ClientSecret)
+	if err != nil {
+		return nil, err
+	}
+
+	scope := pgtype.Text{}
+	switch {
+	case req.Scope != "":
+		if subjectScope != "" && !scopeIsSubset(req.Scope, subjectScope) {
+			return nil, invalidScope("requested scope exceeds the subject token scope")
+		}
+		scope = pgtype.Text{String: req.Scope, Valid: true}
+	case subjectScope != "":
+		scope = pgtype.Text{String: subjectScope, Valid: true}
+	}
+
+	accessToken, err := o.generateAccessToken(ctx, clientID, userID, scope, audience, client.AccessTokenTtl)
+	if err != nil {
+		return nil, err
+	}
+	return &dto.OAuth2TokenResponse{
+		AccessToken:     accessToken,
+		TokenType:       "Bearer",
+		ExpiresIn:       client.AccessTokenTtl,
+		Scope:           scope.String,
+		IssuedTokenType: TokenTypeAccessToken,
+	}, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// scopeIsSubset 判断 requested 是否完全包含在 granted 内。按空格分隔（RFC 6749 §3.3），
+// 空串视为空集合。
+func scopeIsSubset(requested, granted string) bool {
+	have := make(map[string]struct{}, 4)
+	for _, s := range strings.Fields(granted) {
+		have[s] = struct{}{}
+	}
+	for _, s := range strings.Fields(requested) {
+		if _, ok := have[s]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // handleDeviceCodeGrant handles the RFC 8628 device_code grant type.
 // 轮询到 approved 之后，CLI 拿 device_code 到这里换 token。与 authorization_code
 // 不同：没有 redirect_uri、没有 PKCE，安全性完全建立在 device_code 的高熵（256 bit）上。
@@ -731,7 +852,7 @@ func (o *OAuth2Service) ensureClientEnabled(ctx context.Context, clientID string
 func (o *OAuth2Service) ValidateAccessToken(ctx context.Context, accessToken string) (*db2.AuthOauth2Token, error) {
 	token := loadAccessTokenFromCache(ctx, accessToken)
 	if token == nil {
-		oauth2Token, err := o.getQueries(ctx).GetOAuth2Token(ctx, accessToken)
+		oauth2Token, err := o.lookupAccessToken(ctx, accessToken)
 		if err != nil {
 			return nil, invalidGrant("invalid or expired access token")
 		}
@@ -785,10 +906,16 @@ func (o *OAuth2Service) ValidateAccessTokenFor(ctx context.Context, accessToken,
 // OIDCService OIDC Service
 type OIDCService struct {
 	BaseService
-	mu         sync.RWMutex
+	mu sync.RWMutex
+	// keys 按用途缓存签名密钥：id_token 与 access_token 各一把，
+	// 轮换其中一把不影响另一类令牌的验签。
+	keys map[string]*signingKey
+}
+
+// signingKey 是一把已加载的签名密钥及其 kid；kid 写进 JWT header，验证方据此在 JWKS 中匹配。
+type signingKey struct {
 	privateKey *rsa.PrivateKey
-	kid        string // 当前有效的私钥 kid；生成 JWT 时写入 header，使验证方能在 jwks 中匹配公钥
-	keyLoaded  bool
+	kid        string
 }
 
 // defaultOIDCService 是进程级单例；OIDC 私钥/JWK 在 mu + privateKey/kid/keyLoaded
@@ -952,90 +1079,67 @@ func (o *OIDCService) GenerateIDToken(ctx context.Context, userID int64, clientI
 		payload["phone_number_verified"] = userInfo.PhoneVerified
 	}
 
-	privateKey, kid, err := o.getRSAPrivateKey(ctx)
+	privateKey, kid, err := o.getRSAPrivateKey(ctx, jwkPurposeIDToken)
 	if err != nil {
 		return "", fmt.Errorf("failed to get RSA private key: %w", err)
 	}
 
-	// kid 必填，验证方依赖它定位 jwks 公钥。
-	header := map[string]interface{}{
-		"alg": "RS256",
-		"typ": "JWT",
-		"kid": kid,
-	}
-
-	headerJSON, err := json.Marshal(header)
-	if err != nil {
-		return "", fmt.Errorf("marshal id token header: %w", err)
-	}
-	payloadJSON, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("marshal id token payload: %w", err)
-	}
-
-	headerEncoded := base64.RawURLEncoding.EncodeToString(headerJSON)
-	payloadEncoded := base64.RawURLEncoding.EncodeToString(payloadJSON)
-
-	signingInput := headerEncoded + "." + payloadEncoded
-	hasher := sha256.New()
-	hasher.Write([]byte(signingInput))
-	hashed := hasher.Sum(nil)
-
-	signature, err := rsa.SignPKCS1v15(rand.Reader, privateKey, crypto.SHA256, hashed)
-	if err != nil {
-		return "", fmt.Errorf("failed to sign ID token: %w", err)
-	}
-
-	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature), nil
+	// kid 必填，验证方依赖它定位 jwks 公钥；typ 是 ID Token 的 "JWT"，
+	// 与 access token 的 "at+jwt" 区分（RFC 9068 §2.1）。
+	return signJWT(privateKey, kid, "JWT", payload)
 }
 
-// getRSAPrivateKey 读取/生成 JWK 私钥，并确保跨重启持久化。
+// getRSAPrivateKey 按用途读取/生成 JWK 私钥，并确保跨重启持久化。
 // 流程：
-//  1. 已加载到内存 → 直接返回；
-//  2. DB 中存在最新 JWK 且含有 private_key → 解 PEM 使用；
+//  1. 该用途的密钥已加载到内存 → 直接返回；
+//  2. DB 中存在该用途最新 JWK 且含有 private_key → 解 PEM 使用；
 //  3. 否则生成新 RSA-2048 密钥对，写入 DB 并缓存内存。
 //
+// purpose 决定读写的行（id_token / access_token），两把密钥互不影响。
 // 返回 (privateKey, kid, error)。
-func (o *OIDCService) getRSAPrivateKey(ctx context.Context) (*rsa.PrivateKey, string, error) {
+func (o *OIDCService) getRSAPrivateKey(ctx context.Context, purpose string) (*rsa.PrivateKey, string, error) {
 	o.mu.RLock()
-	if o.keyLoaded && o.privateKey != nil && o.kid != "" {
-		key, kid := o.privateKey, o.kid
+	if k, ok := o.keys[purpose]; ok && k.privateKey != nil && k.kid != "" {
 		o.mu.RUnlock()
-		return key, kid, nil
+		return k.privateKey, k.kid, nil
 	}
 	o.mu.RUnlock()
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	if o.keyLoaded && o.privateKey != nil && o.kid != "" {
-		return o.privateKey, o.kid, nil
+	if k, ok := o.keys[purpose]; ok && k.privateKey != nil && k.kid != "" {
+		return k.privateKey, k.kid, nil
 	}
 
 	queries := o.getQueries(ctx)
-	if latest, err := queries.GetLatestOIDCJwk(ctx); err == nil && latest.PrivateKey != "" {
+	if latest, err := queries.GetLatestOIDCJwkByPurpose(ctx, purpose); err == nil && latest.PrivateKey != "" {
 		if key, perr := parseRSAPrivateKeyPEM(latest.PrivateKey); perr == nil {
-			o.privateKey = key
-			o.kid = latest.Kid
-			o.keyLoaded = true
-			return o.privateKey, o.kid, nil
+			o.cacheKey(purpose, key, latest.Kid)
+			return key, latest.Kid, nil
 		} else {
 			slog.WarnContext(ctx, "failed to parse stored JWK private key, generating new one", "err", perr, "kid", latest.Kid)
 		}
 	}
 
-	key, kid, err := o.createAndStoreJWK(ctx, queries)
+	key, kid, err := o.createAndStoreJWK(ctx, queries, purpose)
 	if err != nil {
 		return nil, "", err
 	}
-	o.privateKey = key
-	o.kid = kid
-	o.keyLoaded = true
+	o.cacheKey(purpose, key, kid)
 	return key, kid, nil
 }
 
+// cacheKey 写入内存缓存。调用方必须持有写锁。
+func (o *OIDCService) cacheKey(purpose string, key *rsa.PrivateKey, kid string) {
+	if o.keys == nil {
+		o.keys = make(map[string]*signingKey, 2)
+	}
+	o.keys[purpose] = &signingKey{privateKey: key, kid: kid}
+}
+
 // createAndStoreJWK 生成新 RSA 密钥对并将公钥 n/e + PEM 私钥写入 auth_oidc_jwk。
-func (o *OIDCService) createAndStoreJWK(ctx context.Context, queries *store.Queries) (*rsa.PrivateKey, string, error) {
+func (o *OIDCService) createAndStoreJWK(ctx context.Context, queries *store.Queries, purpose string) (*rsa.PrivateKey, string, error) {
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to generate RSA key: %w", err)
@@ -1056,6 +1160,7 @@ func (o *OIDCService) createAndStoreJWK(ctx context.Context, queries *store.Quer
 		N:          n,
 		E:          e,
 		PrivateKey: privPEM,
+		Purpose:    purpose,
 	}); dbErr != nil {
 		// 持久化失败也让服务可用，但警告：下次重启仍会生成新 key，造成 JWT 不可验证；上线前应排查 DB 问题。
 		slog.WarnContext(ctx, "failed to persist JWK to database; using in-memory key only", "err", dbErr, "kid", kid)

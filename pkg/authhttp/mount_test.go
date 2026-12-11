@@ -62,8 +62,6 @@ func TestMountAPIRegistersOnlyApplicationRoutes(t *testing.T) {
 		"PATCH " + base + "/oauth-clients/:id":                       false,
 		"DELETE " + base + "/oauth-clients/:id":                      false,
 		"POST " + base + "/oauth-clients/:id/secret-rotations":       false,
-		// EMQX webhook 是协议端点，不进版本前缀。
-		"POST /api/auth/mqtt/auth": false,
 	}
 
 	for _, registered := range router.Routes() {

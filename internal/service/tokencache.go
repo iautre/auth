@@ -73,7 +73,9 @@ func redisDBNumber() int {
 
 // cachedAccessToken 是落进 Redis 的最小字段集，避免把 pgtype 结构整体序列化。
 type cachedAccessToken struct {
+	ID          int64     `json:"id"`
 	AccessToken string    `json:"access_token"`
+	Jti         string    `json:"jti"`
 	ClientID    string    `json:"client_id"`
 	UserID      int64     `json:"user_id"`
 	Scope       string    `json:"scope"`
@@ -110,7 +112,9 @@ func loadAccessTokenFromCache(ctx context.Context, token string) *db2.AuthOauth2
 		return nil
 	}
 	return &db2.AuthOauth2Token{
+		ID:          entry.ID,
 		AccessToken: entry.AccessToken,
+		Jti:         pgtype.Text{String: entry.Jti, Valid: entry.Jti != ""},
 		TokenType:   "Bearer",
 		ClientID:    entry.ClientID,
 		UserID:      entry.UserID,
@@ -137,7 +141,9 @@ func storeAccessTokenToCache(ctx context.Context, token *db2.AuthOauth2Token) {
 		ttl = remaining
 	}
 	entry := cachedAccessToken{
+		ID:          token.ID,
 		AccessToken: token.AccessToken,
+		Jti:         token.Jti.String,
 		ClientID:    token.ClientID,
 		UserID:      token.UserID,
 		Scope:       token.Scope.String,

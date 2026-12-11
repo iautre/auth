@@ -192,12 +192,6 @@ info, _ := client.UserInfo(ctx, token.AccessToken)
 | POST | `/oauth-clients/:id/secret-rotations` | 轮换密钥，回传一次性新 secret（200） |
 | GET | `/federated-providers` | 可用的第三方登录方式（公开） |
 
-以下为协议端点，**不在** `/api/v1` 前缀下，路径由规范或外部系统固定：
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/mqtt/auth` | EMQX 认证回调（挂在 `APIPrefix` 下，但不属于版本化应用 API） |
-
 OAuth2 / OIDC：
 
 | 方法 | 路径 | 说明 |
@@ -208,7 +202,7 @@ OAuth2 / OIDC：
 | GET | `/oidc/userinfo` | 用户信息（需 Bearer） |
 | GET | `/oauth2/authorize` | 授权端点；未同意过的客户端先渲染确认页 |
 | POST | `/oauth2/authorize` | 确认页提交（允许 / 拒绝） |
-| POST | `/oauth2/token` | 授权码、刷新、client_credentials |
+| POST | `/oauth2/token` | 授权码、刷新、client_credentials、设备码、token exchange |
 | POST | `/oauth2/register` | RFC 7591 动态客户端注册 |
 | POST | `/oauth2/revoke` | RFC 7009 撤销 |
 | POST | `/oauth2/introspect` | RFC 7662 内省 |
@@ -240,7 +234,7 @@ OAuth2 / OIDC：
 | `REDIS_ADDR` | 可选 | `OAUTH2_TOKEN_CACHE=redis` 时必需 |
 | `REDIS_DB` / `REDIS_PASSWORD` | 可选 | Redis 库序号（默认 0）与密码 |
 | `OAUTH2_TOKEN_CACHE` | 可选 | 设为 `redis` 启用 token 只读缓存；配了但连不上会直接启动失败，不静默退化 |
-| `EMQX_AUTH_KEY` | 仅 MQTT | EMQX 回调签名密钥（`X-Emqx-Key` 头校验） |
+| `OAUTH2_ACCESS_TOKEN_FORMAT` | 可选 | `jwt`（默认，RFC 9068 自包含令牌）或 `opaque`（随机串，逐次回源）；回滚时改回 `opaque` 即可 |
 | `DEPLOY_HOST` | 仅 `make deploy` | `user@host` |
 
 ## 接入第三方 MCP 客户端

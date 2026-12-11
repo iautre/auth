@@ -289,7 +289,7 @@ func (q *Queries) CreateOAuth2DeviceCode(ctx context.Context, arg CreateOAuth2De
 const createOAuth2RefreshToken = `-- name: CreateOAuth2RefreshToken :one
 INSERT INTO public.auth_oauth2_refresh_token (refresh_token, client_id, user_id, scope, audience, expires, created)
 VALUES ($1, $2, $3, $4, $5, $6, NOW())
-RETURNING refresh_token, client_id, user_id, scope, audience, expires, created
+RETURNING id, refresh_token, client_id, user_id, scope, audience, expires, created
 `
 
 type CreateOAuth2RefreshTokenParams struct {
@@ -312,6 +312,7 @@ func (q *Queries) CreateOAuth2RefreshToken(ctx context.Context, arg CreateOAuth2
 	)
 	var i AuthOauth2RefreshToken
 	err := row.Scan(
+		&i.ID,
 		&i.RefreshToken,
 		&i.ClientID,
 		&i.UserID,
@@ -324,13 +325,14 @@ func (q *Queries) CreateOAuth2RefreshToken(ctx context.Context, arg CreateOAuth2
 }
 
 const createOAuth2Token = `-- name: CreateOAuth2Token :one
-INSERT INTO public.auth_oauth2_token (access_token, token_type, client_id, user_id, scope, audience, expires, created)
-VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-RETURNING access_token, token_type, client_id, user_id, scope, audience, expires, created
+INSERT INTO public.auth_oauth2_token (access_token, jti, token_type, client_id, user_id, scope, audience, expires, created)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+RETURNING id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
 `
 
 type CreateOAuth2TokenParams struct {
 	AccessToken string             `json:"access_token"`
+	Jti         pgtype.Text        `json:"jti"`
 	TokenType   string             `json:"token_type"`
 	ClientID    string             `json:"client_id"`
 	UserID      int64              `json:"user_id"`
@@ -342,6 +344,7 @@ type CreateOAuth2TokenParams struct {
 func (q *Queries) CreateOAuth2Token(ctx context.Context, arg CreateOAuth2TokenParams) (AuthOauth2Token, error) {
 	row := q.db.QueryRow(ctx, createOAuth2Token,
 		arg.AccessToken,
+		arg.Jti,
 		arg.TokenType,
 		arg.ClientID,
 		arg.UserID,
@@ -351,7 +354,9 @@ func (q *Queries) CreateOAuth2Token(ctx context.Context, arg CreateOAuth2TokenPa
 	)
 	var i AuthOauth2Token
 	err := row.Scan(
+		&i.ID,
 		&i.AccessToken,
+		&i.Jti,
 		&i.TokenType,
 		&i.ClientID,
 		&i.UserID,
@@ -364,9 +369,9 @@ func (q *Queries) CreateOAuth2Token(ctx context.Context, arg CreateOAuth2TokenPa
 }
 
 const createOIDCJwk = `-- name: CreateOIDCJwk :one
-INSERT INTO public.auth_oidc_jwk (id, kid, kty, use, alg, n, e, private_key)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, kid, kty, use, alg, n, e, private_key, created, updated
+INSERT INTO public.auth_oidc_jwk (id, kid, kty, use, alg, n, e, private_key, purpose)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 `
 
 type CreateOIDCJwkParams struct {
@@ -378,6 +383,7 @@ type CreateOIDCJwkParams struct {
 	N          string `json:"n"`
 	E          string `json:"e"`
 	PrivateKey string `json:"private_key"`
+	Purpose    string `json:"purpose"`
 }
 
 func (q *Queries) CreateOIDCJwk(ctx context.Context, arg CreateOIDCJwkParams) (AuthOidcJwk, error) {
@@ -390,6 +396,7 @@ func (q *Queries) CreateOIDCJwk(ctx context.Context, arg CreateOIDCJwkParams) (A
 		arg.N,
 		arg.E,
 		arg.PrivateKey,
+		arg.Purpose,
 	)
 	var i AuthOidcJwk
 	err := row.Scan(
@@ -401,6 +408,7 @@ func (q *Queries) CreateOIDCJwk(ctx context.Context, arg CreateOIDCJwkParams) (A
 		&i.N,
 		&i.E,
 		&i.PrivateKey,
+		&i.Purpose,
 		&i.Created,
 		&i.Updated,
 	)
@@ -444,7 +452,7 @@ func (q *Queries) DisableOAuth2Client(ctx context.Context, id string) error {
 }
 
 const getActiveOIDCJwks = `-- name: GetActiveOIDCJwks :many
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM public.auth_oidc_jwk
 ORDER BY created DESC
 `
@@ -467,6 +475,7 @@ func (q *Queries) GetActiveOIDCJwks(ctx context.Context) ([]AuthOidcJwk, error) 
 			&i.N,
 			&i.E,
 			&i.PrivateKey,
+			&i.Purpose,
 			&i.Created,
 			&i.Updated,
 		); err != nil {
@@ -480,15 +489,17 @@ func (q *Queries) GetActiveOIDCJwks(ctx context.Context) ([]AuthOidcJwk, error) 
 	return items, nil
 }
 
-const getLatestOIDCJwk = `-- name: GetLatestOIDCJwk :one
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+const getLatestOIDCJwkByPurpose = `-- name: GetLatestOIDCJwkByPurpose :one
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM public.auth_oidc_jwk
+WHERE purpose = $1
 ORDER BY created DESC
 LIMIT 1
 `
 
-func (q *Queries) GetLatestOIDCJwk(ctx context.Context) (AuthOidcJwk, error) {
-	row := q.db.QueryRow(ctx, getLatestOIDCJwk)
+// 按用途取最新私钥：id_token 与 access_token 各用一把，轮换互不影响。
+func (q *Queries) GetLatestOIDCJwkByPurpose(ctx context.Context, purpose string) (AuthOidcJwk, error) {
+	row := q.db.QueryRow(ctx, getLatestOIDCJwkByPurpose, purpose)
 	var i AuthOidcJwk
 	err := row.Scan(
 		&i.ID,
@@ -499,6 +510,7 @@ func (q *Queries) GetLatestOIDCJwk(ctx context.Context) (AuthOidcJwk, error) {
 		&i.N,
 		&i.E,
 		&i.PrivateKey,
+		&i.Purpose,
 		&i.Created,
 		&i.Updated,
 	)
@@ -618,7 +630,7 @@ func (q *Queries) GetOAuth2DeviceCodeByHash(ctx context.Context, deviceCodeHash 
 }
 
 const getOAuth2RefreshToken = `-- name: GetOAuth2RefreshToken :one
-SELECT refresh_token, client_id, user_id, scope, audience, expires, created
+SELECT id, refresh_token, client_id, user_id, scope, audience, expires, created
 FROM public.auth_oauth2_refresh_token
 WHERE refresh_token = $1 AND expires > NOW()
 `
@@ -627,6 +639,7 @@ func (q *Queries) GetOAuth2RefreshToken(ctx context.Context, refreshToken string
 	row := q.db.QueryRow(ctx, getOAuth2RefreshToken, refreshToken)
 	var i AuthOauth2RefreshToken
 	err := row.Scan(
+		&i.ID,
 		&i.RefreshToken,
 		&i.ClientID,
 		&i.UserID,
@@ -639,13 +652,14 @@ func (q *Queries) GetOAuth2RefreshToken(ctx context.Context, refreshToken string
 }
 
 const getOAuth2RefreshTokensByUser = `-- name: GetOAuth2RefreshTokensByUser :many
-SELECT refresh_token, client_id, user_id, scope, expires, created
+SELECT id, refresh_token, client_id, user_id, scope, expires, created
 FROM public.auth_oauth2_refresh_token
 WHERE user_id = $1 AND expires > NOW()
 ORDER BY created DESC
 `
 
 type GetOAuth2RefreshTokensByUserRow struct {
+	ID           int64              `json:"id"`
 	RefreshToken string             `json:"refresh_token"`
 	ClientID     string             `json:"client_id"`
 	UserID       int64              `json:"user_id"`
@@ -664,6 +678,7 @@ func (q *Queries) GetOAuth2RefreshTokensByUser(ctx context.Context, userID int64
 	for rows.Next() {
 		var i GetOAuth2RefreshTokensByUserRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.RefreshToken,
 			&i.ClientID,
 			&i.UserID,
@@ -682,7 +697,7 @@ func (q *Queries) GetOAuth2RefreshTokensByUser(ctx context.Context, userID int64
 }
 
 const getOAuth2Token = `-- name: GetOAuth2Token :one
-SELECT access_token, token_type, client_id, user_id, scope, audience, expires, created
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
 FROM public.auth_oauth2_token
 WHERE access_token = $1 AND expires > NOW()
 `
@@ -691,7 +706,34 @@ func (q *Queries) GetOAuth2Token(ctx context.Context, accessToken string) (AuthO
 	row := q.db.QueryRow(ctx, getOAuth2Token, accessToken)
 	var i AuthOauth2Token
 	err := row.Scan(
+		&i.ID,
 		&i.AccessToken,
+		&i.Jti,
+		&i.TokenType,
+		&i.ClientID,
+		&i.UserID,
+		&i.Scope,
+		&i.Audience,
+		&i.Expires,
+		&i.Created,
+	)
+	return i, err
+}
+
+const getOAuth2TokenByJti = `-- name: GetOAuth2TokenByJti :one
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
+FROM public.auth_oauth2_token
+WHERE jti = $1 AND expires > NOW()
+`
+
+// jwt 形态的 access token 按 jti 回源：token 原文不再参与任何查询键。
+func (q *Queries) GetOAuth2TokenByJti(ctx context.Context, jti pgtype.Text) (AuthOauth2Token, error) {
+	row := q.db.QueryRow(ctx, getOAuth2TokenByJti, jti)
+	var i AuthOauth2Token
+	err := row.Scan(
+		&i.ID,
+		&i.AccessToken,
+		&i.Jti,
 		&i.TokenType,
 		&i.ClientID,
 		&i.UserID,
@@ -704,7 +746,7 @@ func (q *Queries) GetOAuth2Token(ctx context.Context, accessToken string) (AuthO
 }
 
 const getOAuth2TokensByUser = `-- name: GetOAuth2TokensByUser :many
-SELECT access_token, token_type, client_id, user_id, scope, audience, expires, created
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
 FROM public.auth_oauth2_token
 WHERE user_id = $1 AND expires > NOW()
 ORDER BY created DESC
@@ -720,7 +762,9 @@ func (q *Queries) GetOAuth2TokensByUser(ctx context.Context, userID int64) ([]Au
 	for rows.Next() {
 		var i AuthOauth2Token
 		if err := rows.Scan(
+			&i.ID,
 			&i.AccessToken,
+			&i.Jti,
 			&i.TokenType,
 			&i.ClientID,
 			&i.UserID,
@@ -740,7 +784,7 @@ func (q *Queries) GetOAuth2TokensByUser(ctx context.Context, userID int64) ([]Au
 }
 
 const getOIDCJwk = `-- name: GetOIDCJwk :one
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM public.auth_oidc_jwk
 WHERE kid = $1
 `
@@ -757,6 +801,7 @@ func (q *Queries) GetOIDCJwk(ctx context.Context, kid string) (AuthOidcJwk, erro
 		&i.N,
 		&i.E,
 		&i.PrivateKey,
+		&i.Purpose,
 		&i.Created,
 		&i.Updated,
 	)
@@ -828,7 +873,7 @@ func (q *Queries) ListOAuth2Client(ctx context.Context) ([]AuthOauth2Client, err
 }
 
 const listOIDCJwks = `-- name: ListOIDCJwks :many
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM public.auth_oidc_jwk
 ORDER BY created DESC
 `
@@ -851,6 +896,7 @@ func (q *Queries) ListOIDCJwks(ctx context.Context) ([]AuthOidcJwk, error) {
 			&i.N,
 			&i.E,
 			&i.PrivateKey,
+			&i.Purpose,
 			&i.Created,
 			&i.Updated,
 		); err != nil {

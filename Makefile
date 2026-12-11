@@ -5,7 +5,7 @@ REGISTRY  := docker.cnb.cool/autre
 IMG       := $(REGISTRY)/$(IMAGE)
 HTTP_PORT := 8087
 
-# 部署环境从 gitignore 的 .env 读取（BASE_URL / DATABASE_DSN / EMQX_AUTH_KEY / DEPLOY_HOST）
+# 部署环境从 gitignore 的 .env 读取（BASE_URL / DATABASE_DSN / DEPLOY_HOST）
 -include .env
 
 # 部署目标机不在仓库里写死，取自 .env 的 DEPLOY_HOST（形如 user@host）
@@ -123,7 +123,6 @@ restart: check-server
 			-e BASE_URL=$(BASE_URL) \
 			-e DATABASE_DSN="$(DATABASE_DSN)" \
 			-e REDIS_ADDR=redis:6379 \
-			-e EMQX_AUTH_KEY=$(EMQX_AUTH_KEY) \
 			$(IMG):latest \
 	'
 	@echo ">>> 容器已启动，查看日志:"

@@ -14,7 +14,7 @@ auth（`github.com/iautre/auth`）一个模块干三件事：**发 token（授�
 │  /oauth2/token                │  第三方 OIDC 登录 /federated/*  │
 │  /oauth2/device_authorization │  账号中心 /account、个人资料     │
 │  /oauth2/register (RFC7591)   │  管理员 /admin/providers 配 IdP  │
-│  /oauth2/introspect · /revoke │  MQTT 设备鉴权 /mqtt/auth        │
+│  /oauth2/introspect · /revoke │  JWT 签发（MQTT 由 EMQX 验签）   │
 │  /.well-known/openid-config   │  身份绑定 /identities            │
 │  /.well-known/oauth-protected │                                 │
 │  /oidc/userinfo · /oidc/jwks  │                                 │

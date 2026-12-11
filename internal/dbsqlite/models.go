@@ -92,6 +92,7 @@ type AuthOauth2DeviceCode struct {
 }
 
 type AuthOauth2RefreshToken struct {
+	ID           int64              `json:"id"`
 	RefreshToken string             `json:"refresh_token"`
 	ClientID     string             `json:"client_id"`
 	UserID       int64              `json:"user_id"`
@@ -102,7 +103,9 @@ type AuthOauth2RefreshToken struct {
 }
 
 type AuthOauth2Token struct {
+	ID          int64              `json:"id"`
 	AccessToken string             `json:"access_token"`
+	Jti         pgtype.Text        `json:"jti"`
 	TokenType   string             `json:"token_type"`
 	ClientID    string             `json:"client_id"`
 	UserID      int64              `json:"user_id"`
@@ -121,6 +124,7 @@ type AuthOidcJwk struct {
 	N          string             `json:"n"`
 	E          string             `json:"e"`
 	PrivateKey string             `json:"private_key"`
+	Purpose    string             `json:"purpose"`
 	Created    pgtype.Timestamptz `json:"created"`
 	Updated    pgtype.Timestamptz `json:"updated"`
 }

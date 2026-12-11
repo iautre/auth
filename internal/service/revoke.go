@@ -104,6 +104,10 @@ func buildIntrospectResponse(token db2.AuthOauth2Token, tokenType string) *dto.O
 	}
 	if token.UserID > 0 {
 		response.Sub = fmt.Sprintf("%d", token.UserID)
+	} else {
+		// 机器身份（client_credentials）签出的 token 没有用户，RFC 9068 §2.2 规定
+		// sub 取 client_id。内省响应与 token 内的 sub 必须一致，否则调用方两处对不上。
+		response.Sub = token.ClientID
 	}
 	return response
 }

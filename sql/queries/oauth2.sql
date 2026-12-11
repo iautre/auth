@@ -58,17 +58,23 @@ RETURNING code, client_id, user_id, redirect_uri, scope, state, nonce, code_chal
 DELETE FROM public.auth_oauth2_authorization_code WHERE expires <= NOW();
 
 -- name: CreateOAuth2Token :one
-INSERT INTO public.auth_oauth2_token (access_token, token_type, client_id, user_id, scope, audience, expires, created)
-VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-RETURNING access_token, token_type, client_id, user_id, scope, audience, expires, created;
+INSERT INTO public.auth_oauth2_token (access_token, jti, token_type, client_id, user_id, scope, audience, expires, created)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+RETURNING id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created;
+
+-- jwt 形态的 access token 按 jti 回源：token 原文不再参与任何查询键。
+-- name: GetOAuth2TokenByJti :one
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
+FROM public.auth_oauth2_token
+WHERE jti = $1 AND expires > NOW();
 
 -- name: GetOAuth2Token :one
-SELECT access_token, token_type, client_id, user_id, scope, audience, expires, created
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
 FROM public.auth_oauth2_token
 WHERE access_token = $1 AND expires > NOW();
 
 -- name: GetOAuth2TokensByUser :many
-SELECT access_token, token_type, client_id, user_id, scope, audience, expires, created
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
 FROM public.auth_oauth2_token
 WHERE user_id = $1 AND expires > NOW()
 ORDER BY created DESC;
@@ -85,15 +91,15 @@ DELETE FROM public.auth_oauth2_token WHERE expires <= NOW();
 -- name: CreateOAuth2RefreshToken :one
 INSERT INTO public.auth_oauth2_refresh_token (refresh_token, client_id, user_id, scope, audience, expires, created)
 VALUES ($1, $2, $3, $4, $5, $6, NOW())
-RETURNING refresh_token, client_id, user_id, scope, audience, expires, created;
+RETURNING id, refresh_token, client_id, user_id, scope, audience, expires, created;
 
 -- name: GetOAuth2RefreshToken :one
-SELECT refresh_token, client_id, user_id, scope, audience, expires, created
+SELECT id, refresh_token, client_id, user_id, scope, audience, expires, created
 FROM public.auth_oauth2_refresh_token
 WHERE refresh_token = $1 AND expires > NOW();
 
 -- name: GetOAuth2RefreshTokensByUser :many
-SELECT refresh_token, client_id, user_id, scope, expires, created
+SELECT id, refresh_token, client_id, user_id, scope, expires, created
 FROM public.auth_oauth2_refresh_token
 WHERE user_id = $1 AND expires > NOW()
 ORDER BY created DESC;
@@ -125,30 +131,32 @@ WHERE c.id = $1
 GROUP BY c.id, c.name;
 
 -- name: GetOIDCJwk :one
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM public.auth_oidc_jwk
 WHERE kid = $1;
 
 -- name: ListOIDCJwks :many
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM public.auth_oidc_jwk
 ORDER BY created DESC;
 
 -- name: GetActiveOIDCJwks :many
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM public.auth_oidc_jwk
 ORDER BY created DESC;
 
--- name: GetLatestOIDCJwk :one
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+-- 按用途取最新私钥：id_token 与 access_token 各用一把，轮换互不影响。
+-- name: GetLatestOIDCJwkByPurpose :one
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM public.auth_oidc_jwk
+WHERE purpose = $1
 ORDER BY created DESC
 LIMIT 1;
 
 -- name: CreateOIDCJwk :one
-INSERT INTO public.auth_oidc_jwk (id, kid, kty, use, alg, n, e, private_key)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, kid, kty, use, alg, n, e, private_key, created, updated;
+INSERT INTO public.auth_oidc_jwk (id, kid, kty, use, alg, n, e, private_key, purpose)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, kid, kty, use, alg, n, e, private_key, purpose, created, updated;
 
 -- RFC 8628 设备授权。device_code 只存 sha256，user_code 明文供确认页展示。
 -- name: CreateOAuth2DeviceCode :one

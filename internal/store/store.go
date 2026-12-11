@@ -326,7 +326,9 @@ func convAuthOauth2AuthorizationCode(v dbsqlite.AuthOauth2AuthorizationCode) db.
 
 func convAuthOauth2Token(v dbsqlite.AuthOauth2Token) db.AuthOauth2Token {
 	return db.AuthOauth2Token{
+		ID:          v.ID,
 		AccessToken: v.AccessToken,
+		Jti:         v.Jti,
 		TokenType:   v.TokenType,
 		ClientID:    v.ClientID,
 		UserID:      v.UserID,
@@ -347,6 +349,7 @@ func convAuthOauth2Tokens(vs []dbsqlite.AuthOauth2Token) []db.AuthOauth2Token {
 
 func convAuthOauth2RefreshToken(v dbsqlite.AuthOauth2RefreshToken) db.AuthOauth2RefreshToken {
 	return db.AuthOauth2RefreshToken{
+		ID:           v.ID,
 		RefreshToken: v.RefreshToken,
 		ClientID:     v.ClientID,
 		UserID:       v.UserID,
@@ -383,6 +386,7 @@ func convAuthOidcJwk(v dbsqlite.AuthOidcJwk) db.AuthOidcJwk {
 		N:          v.N,
 		E:          v.E,
 		PrivateKey: v.PrivateKey,
+		Purpose:    v.Purpose,
 		Created:    v.Created,
 		Updated:    v.Updated,
 	}

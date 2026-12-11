@@ -240,6 +240,7 @@ func (q *Queries) CreateOAuth2Token(ctx context.Context, arg db.CreateOAuth2Toke
 	}
 	v, err := q.lite.CreateOAuth2Token(ctx, dbsqlite.CreateOAuth2TokenParams{
 		AccessToken: arg.AccessToken,
+		Jti:         arg.Jti,
 		TokenType:   arg.TokenType,
 		ClientID:    arg.ClientID,
 		UserID:      arg.UserID,
@@ -263,6 +264,7 @@ func (q *Queries) CreateOIDCJwk(ctx context.Context, arg db.CreateOIDCJwkParams)
 		N:          arg.N,
 		E:          arg.E,
 		PrivateKey: arg.PrivateKey,
+		Purpose:    arg.Purpose,
 	})
 	return convAuthOidcJwk(v), err
 }
@@ -290,11 +292,11 @@ func (q *Queries) GetActiveOIDCJwks(ctx context.Context) ([]db.AuthOidcJwk, erro
 	return convAuthOidcJwks(v), err
 }
 
-func (q *Queries) GetLatestOIDCJwk(ctx context.Context) (db.AuthOidcJwk, error) {
+func (q *Queries) GetLatestOIDCJwkByPurpose(ctx context.Context, purpose string) (db.AuthOidcJwk, error) {
 	if q.pg != nil {
-		return q.pg.GetLatestOIDCJwk(ctx)
+		return q.pg.GetLatestOIDCJwkByPurpose(ctx, purpose)
 	}
-	v, err := q.lite.GetLatestOIDCJwk(ctx)
+	v, err := q.lite.GetLatestOIDCJwkByPurpose(ctx, purpose)
 	return convAuthOidcJwk(v), err
 }
 
@@ -304,6 +306,14 @@ func (q *Queries) GetOAuth2AuthorizationCode(ctx context.Context, code string) (
 	}
 	v, err := q.lite.GetOAuth2AuthorizationCode(ctx, code)
 	return convAuthOauth2AuthorizationCode(v), err
+}
+
+func (q *Queries) GetOAuth2TokenByJti(ctx context.Context, jti pgtype.Text) (db.AuthOauth2Token, error) {
+	if q.pg != nil {
+		return q.pg.GetOAuth2TokenByJti(ctx, jti)
+	}
+	v, err := q.lite.GetOAuth2TokenByJti(ctx, jti)
+	return convAuthOauth2Token(v), err
 }
 
 func (q *Queries) GetOAuth2Client(ctx context.Context, id string) (db.AuthOauth2Client, error) {

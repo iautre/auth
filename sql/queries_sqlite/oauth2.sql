@@ -59,17 +59,22 @@ RETURNING code, client_id, user_id, redirect_uri, scope, state, nonce, code_chal
 DELETE FROM auth_oauth2_authorization_code WHERE expires <= CURRENT_TIMESTAMP;
 
 -- name: CreateOAuth2Token :one
-INSERT INTO auth_oauth2_token (access_token, token_type, client_id, user_id, scope, audience, expires, created)
-VALUES (:access_token, :token_type, :client_id, :user_id, :scope, :audience, :expires, CURRENT_TIMESTAMP)
-RETURNING access_token, token_type, client_id, user_id, scope, audience, expires, created;
+INSERT INTO auth_oauth2_token (access_token, jti, token_type, client_id, user_id, scope, audience, expires, created)
+VALUES (:access_token, :jti, :token_type, :client_id, :user_id, :scope, :audience, :expires, CURRENT_TIMESTAMP)
+RETURNING id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created;
+
+-- name: GetOAuth2TokenByJti :one
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
+FROM auth_oauth2_token
+WHERE jti = :jti AND expires > CURRENT_TIMESTAMP;
 
 -- name: GetOAuth2Token :one
-SELECT access_token, token_type, client_id, user_id, scope, audience, expires, created
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
 FROM auth_oauth2_token
 WHERE access_token = :access_token AND expires > CURRENT_TIMESTAMP;
 
 -- name: GetOAuth2TokensByUser :many
-SELECT access_token, token_type, client_id, user_id, scope, audience, expires, created
+SELECT id, access_token, jti, token_type, client_id, user_id, scope, audience, expires, created
 FROM auth_oauth2_token
 WHERE user_id = :user_id AND expires > CURRENT_TIMESTAMP
 ORDER BY created DESC;
@@ -86,15 +91,15 @@ DELETE FROM auth_oauth2_token WHERE expires <= CURRENT_TIMESTAMP;
 -- name: CreateOAuth2RefreshToken :one
 INSERT INTO auth_oauth2_refresh_token (refresh_token, client_id, user_id, scope, audience, expires, created)
 VALUES (:refresh_token, :client_id, :user_id, :scope, :audience, :expires, CURRENT_TIMESTAMP)
-RETURNING refresh_token, client_id, user_id, scope, audience, expires, created;
+RETURNING id, refresh_token, client_id, user_id, scope, audience, expires, created;
 
 -- name: GetOAuth2RefreshToken :one
-SELECT refresh_token, client_id, user_id, scope, audience, expires, created
+SELECT id, refresh_token, client_id, user_id, scope, audience, expires, created
 FROM auth_oauth2_refresh_token
 WHERE refresh_token = :refresh_token AND expires > CURRENT_TIMESTAMP;
 
 -- name: GetOAuth2RefreshTokensByUser :many
-SELECT refresh_token, client_id, user_id, scope, expires, created
+SELECT id, refresh_token, client_id, user_id, scope, expires, created
 FROM auth_oauth2_refresh_token
 WHERE user_id = :user_id AND expires > CURRENT_TIMESTAMP
 ORDER BY created DESC;
@@ -126,30 +131,32 @@ WHERE c.id = :id
 GROUP BY c.id, c.name;
 
 -- name: GetOIDCJwk :one
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM auth_oidc_jwk
 WHERE kid = :kid;
 
 -- name: ListOIDCJwks :many
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM auth_oidc_jwk
 ORDER BY created DESC;
 
 -- name: GetActiveOIDCJwks :many
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM auth_oidc_jwk
 ORDER BY created DESC;
 
--- name: GetLatestOIDCJwk :one
-SELECT id, kid, kty, use, alg, n, e, private_key, created, updated
+-- Latest key per purpose: ID Token and access token sign with different keys.
+-- name: GetLatestOIDCJwkByPurpose :one
+SELECT id, kid, kty, use, alg, n, e, private_key, purpose, created, updated
 FROM auth_oidc_jwk
+WHERE purpose = :purpose
 ORDER BY created DESC
 LIMIT 1;
 
 -- name: CreateOIDCJwk :one
-INSERT INTO auth_oidc_jwk (id, kid, kty, use, alg, n, e, private_key, created, updated)
-VALUES (:id, :kid, :kty, :use, :alg, :n, :e, :private_key, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-RETURNING id, kid, kty, use, alg, n, e, private_key, created, updated;
+INSERT INTO auth_oidc_jwk (id, kid, kty, use, alg, n, e, private_key, purpose, created, updated)
+VALUES (:id, :kid, :kty, :use, :alg, :n, :e, :private_key, :purpose, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+RETURNING id, kid, kty, use, alg, n, e, private_key, purpose, created, updated;
 
 -- SQLite variant of sql/queries/oauth2.sql (same semantics, dialect fixes only).
 -- name: CreateOAuth2DeviceCode :one

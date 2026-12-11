@@ -145,7 +145,7 @@ type OAuth2AuthRequest struct {
 }
 
 type OAuth2TokenRequest struct {
-	GrantType    string `json:"grant_type" form:"grant_type" binding:"required,oneof=authorization_code client_credentials refresh_token urn:ietf:params:oauth:grant-type:device_code"`
+	GrantType    string `json:"grant_type" form:"grant_type" binding:"required,oneof=authorization_code client_credentials refresh_token urn:ietf:params:oauth:grant-type:device_code urn:ietf:params:oauth:grant-type:token-exchange"`
 	Code         string `json:"code" form:"code" binding:"omitempty,min=10,max=100"`
 	RedirectURI  string `json:"redirect_uri" form:"redirect_uri" binding:"omitempty,url"`
 	ClientID     string `json:"client_id" form:"client_id" binding:"omitempty,min=1,max=100"`
@@ -158,6 +158,16 @@ type OAuth2TokenRequest struct {
 	// Resource 是 RFC 8707 的资源指示。授权码流程里只允许与授权时声明的一致，
 	// 不一致按 invalid_target 拒绝，防止换 token 时放大访问范围。
 	Resource string `json:"resource" form:"resource" binding:"omitempty,max=2048"`
+
+	// 以下字段只用于 RFC 8693 token exchange。
+	// SubjectToken 是要被交换的凭据；SubjectTokenType 声明它的类型
+	// （缺省按 access_token 处理，也接受登录会话 token）。
+	SubjectToken     string `json:"subject_token" form:"subject_token" binding:"omitempty,max=4096"`
+	SubjectTokenType string `json:"subject_token_type" form:"subject_token_type" binding:"omitempty,max=200"`
+	// RequestedTokenType 留空表示只要 access token（RFC 8693 §2.1 的缺省行为）。
+	RequestedTokenType string `json:"requested_token_type" form:"requested_token_type" binding:"omitempty,max=200"`
+	// Audience 是 RFC 8693 的 audience 参数，与 resource 同义，二者取其一。
+	Audience string `json:"audience" form:"audience" binding:"omitempty,max=2048"`
 }
 
 type OAuth2TokenResponse struct {
@@ -166,6 +176,9 @@ type OAuth2TokenResponse struct {
 	ExpiresIn    int64  `json:"expires_in"`
 	RefreshToken string `json:"refresh_token,omitempty"`
 	Scope        string `json:"scope,omitempty"`
+	// IssuedTokenType 是 RFC 8693 §2.2.1 要求 token exchange 响应携带的字段，
+	// 其它授予类型不返回。
+	IssuedTokenType string `json:"issued_token_type,omitempty"`
 	// OIDC specific fields
 	IDToken string `json:"id_token,omitempty"` // OpenID Connect ID Token
 }
@@ -278,7 +291,7 @@ type OIDCDiscoveryResponse struct {
 
 // OAuth2RevokeRequest 是 RFC 7009 的撤销请求参数。
 type OAuth2RevokeRequest struct {
-	Token         string `form:"token" json:"token" binding:"required,min=10,max=500"`
+	Token         string `form:"token" json:"token" binding:"required,min=10,max=4096"`
 	TokenTypeHint string `form:"token_type_hint" json:"token_type_hint" binding:"omitempty,oneof=access_token refresh_token"`
 	ClientID      string `form:"client_id" json:"client_id" binding:"omitempty,min=1,max=100"`
 	ClientSecret  string `form:"client_secret" json:"client_secret" binding:"omitempty,min=16,max=128"`
@@ -286,7 +299,7 @@ type OAuth2RevokeRequest struct {
 
 // OAuth2IntrospectRequest 是 RFC 7662 的内省请求参数。
 type OAuth2IntrospectRequest struct {
-	Token         string `form:"token" json:"token" binding:"required,min=10,max=500"`
+	Token         string `form:"token" json:"token" binding:"required,min=10,max=4096"`
 	TokenTypeHint string `form:"token_type_hint" json:"token_type_hint" binding:"omitempty,oneof=access_token refresh_token"`
 	ClientID      string `form:"client_id" json:"client_id" binding:"omitempty,min=1,max=100"`
 	ClientSecret  string `form:"client_secret" json:"client_secret" binding:"omitempty,min=16,max=128"`

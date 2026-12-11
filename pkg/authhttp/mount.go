@@ -3,7 +3,6 @@
 package authhttp
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -69,11 +68,6 @@ func MountAPI(router *gin.Engine, options APIOptions) *Module {
 	migrations.Register()
 
 	group := router.Group(normalizePath(options.Prefix))
-	ctx := context.Background()
-
-	// EMQX HTTP 认证回调：协议端点，格式由 EMQX 决定，不在 /api/v1 版本前缀下。
-	mqttHandler := handler.NewMqttHandler(ctx)
-	group.POST("/mqtt/auth", mqttHandler.Auth)
 
 	// 应用 API（含会话创建 POST /sessions）统一由 route.API 挂到 /api/v1。
 	route.API(group)

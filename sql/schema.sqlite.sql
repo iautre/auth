@@ -79,7 +79,9 @@ CREATE TABLE IF NOT EXISTS auth_oauth2_authorization_code
 
 CREATE TABLE IF NOT EXISTS auth_oauth2_token
 (
-    access_token TEXT PRIMARY KEY,
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    access_token TEXT NOT NULL,
+    jti          TEXT,
     token_type   TEXT NOT NULL DEFAULT 'Bearer',
     client_id    TEXT NOT NULL,
     user_id      BIGINT NOT NULL,
@@ -92,7 +94,8 @@ CREATE TABLE IF NOT EXISTS auth_oauth2_token
 
 CREATE TABLE IF NOT EXISTS auth_oauth2_refresh_token
 (
-    refresh_token TEXT PRIMARY KEY,
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    refresh_token TEXT NOT NULL,
     client_id     TEXT NOT NULL,
     user_id       BIGINT NOT NULL,
     scope         TEXT,
@@ -112,6 +115,7 @@ CREATE TABLE IF NOT EXISTS auth_oidc_jwk
     n           TEXT NOT NULL,
     e           TEXT NOT NULL,
     private_key TEXT NOT NULL DEFAULT '',
+    purpose     TEXT NOT NULL DEFAULT 'id_token',
     created     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -242,9 +246,13 @@ CREATE INDEX IF NOT EXISTS idx_auth_oauth2_authorization_code_client_id ON auth_
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_authorization_code_expires   ON auth_oauth2_authorization_code (expires);
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_token_client_id              ON auth_oauth2_token (client_id);
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_token_expires                ON auth_oauth2_token (expires);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_oauth2_token_access_token    ON auth_oauth2_token (access_token);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_oauth2_token_jti             ON auth_oauth2_token (jti) WHERE jti IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_oauth2_refresh_token_token   ON auth_oauth2_refresh_token (refresh_token);
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_refresh_token_client_id      ON auth_oauth2_refresh_token (client_id);
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_refresh_token_expires        ON auth_oauth2_refresh_token (expires);
 CREATE INDEX IF NOT EXISTS idx_auth_oidc_jwk_kid                        ON auth_oidc_jwk (kid);
+CREATE INDEX IF NOT EXISTS idx_auth_oidc_jwk_purpose                    ON auth_oidc_jwk (purpose);
 CREATE INDEX IF NOT EXISTS idx_auth_passkey_credential_user_id          ON auth_passkey_credential (user_id);
 CREATE INDEX IF NOT EXISTS idx_auth_passkey_challenge_expires           ON auth_passkey_challenge (expires);
 CREATE INDEX IF NOT EXISTS idx_auth_verification_lookup                 ON auth_verification_code (channel, target, purpose, created DESC);

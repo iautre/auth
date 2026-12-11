@@ -85,7 +85,9 @@ CREATE TABLE IF NOT EXISTS public.auth_oauth2_authorization_code
 -- audience 为空表示签发时未声明资源，校验方按「不绑定」处理以兼容历史 token。
 CREATE TABLE IF NOT EXISTS public.auth_oauth2_token
 (
-    access_token varchar PRIMARY KEY,
+    id           bigserial PRIMARY KEY,
+    access_token varchar NOT NULL,
+    jti          varchar,
     token_type   text NOT NULL DEFAULT 'Bearer',
     client_id    varchar NOT NULL,
     user_id      bigint NOT NULL,
@@ -93,6 +95,7 @@ CREATE TABLE IF NOT EXISTS public.auth_oauth2_token
     audience     varchar,
     expires      timestamp with time zone NOT NULL,
     created      timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT auth_oauth2_token_access_token_key UNIQUE (access_token),
     CONSTRAINT auth_oauth2_token_client_id_fkey
         FOREIGN KEY (client_id) REFERENCES public.auth_oauth2_client (id) ON DELETE CASCADE
 );
@@ -101,13 +104,15 @@ CREATE TABLE IF NOT EXISTS public.auth_oauth2_token
 -- audience 随刷新继承，否则刷新一次就把资源绑定洗掉了。
 CREATE TABLE IF NOT EXISTS public.auth_oauth2_refresh_token
 (
-    refresh_token varchar PRIMARY KEY,
+    id            bigserial PRIMARY KEY,
+    refresh_token varchar NOT NULL,
     client_id     varchar NOT NULL,
     user_id       bigint NOT NULL,
     scope         text,
     audience      varchar,
     expires       timestamp with time zone NOT NULL,
     created       timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT auth_oauth2_refresh_token_token_key UNIQUE (refresh_token),
     CONSTRAINT auth_oauth2_refresh_token_client_id_fkey
         FOREIGN KEY (client_id) REFERENCES public.auth_oauth2_client (id) ON DELETE CASCADE
 );
@@ -124,6 +129,7 @@ CREATE TABLE IF NOT EXISTS public.auth_oidc_jwk
     n           text NOT NULL,
     e           text NOT NULL,
     private_key text NOT NULL DEFAULT '',
+    purpose     varchar NOT NULL DEFAULT 'id_token',
     created     timestamp with time zone NOT NULL DEFAULT now(),
     updated     timestamp with time zone NOT NULL DEFAULT now()
 );
@@ -266,9 +272,11 @@ CREATE INDEX IF NOT EXISTS idx_auth_oauth2_authorization_code_client_id ON publi
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_authorization_code_expires   ON public.auth_oauth2_authorization_code (expires);
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_token_client_id              ON public.auth_oauth2_token (client_id);
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_token_expires                ON public.auth_oauth2_token (expires);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_oauth2_token_jti             ON public.auth_oauth2_token (jti) WHERE jti IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_refresh_token_client_id      ON public.auth_oauth2_refresh_token (client_id);
 CREATE INDEX IF NOT EXISTS idx_auth_oauth2_refresh_token_expires        ON public.auth_oauth2_refresh_token (expires);
 CREATE INDEX IF NOT EXISTS idx_auth_oidc_jwk_kid                        ON public.auth_oidc_jwk (kid);
+CREATE INDEX IF NOT EXISTS idx_auth_oidc_jwk_purpose                    ON public.auth_oidc_jwk (purpose);
 CREATE INDEX IF NOT EXISTS idx_auth_passkey_credential_user_id          ON public.auth_passkey_credential (user_id);
 CREATE INDEX IF NOT EXISTS idx_auth_passkey_challenge_expires           ON public.auth_passkey_challenge (expires);
 CREATE INDEX IF NOT EXISTS idx_auth_verification_lookup                 ON public.auth_verification_code (channel, target, purpose, created DESC);
