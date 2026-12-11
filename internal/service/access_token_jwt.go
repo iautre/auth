@@ -80,58 +80,14 @@ func accessTokenFormat() string {
 	}
 }
 
-// jwtACLEntry 是 EMQX 6.x JWT 认证器 acl_claim_name 指向的规则格式。
-// 认证器返回的 ACL 直接参与授权，不依赖 acl.conf / 内置数据库，因此规则随
-// token 走、由签名保护、随 token 过期——EMQX 侧不需要为任何设备单独配规则。
-type jwtACLEntry struct {
-	Permission string `json:"permission"` // allow | deny
-	Action     string `json:"action"`     // publish | subscribe | all
-	Topic      string `json:"topic"`
-}
-
-// mqttTokenExtras 是机器身份签发 MQTT token 时的附加信息。
-// 只带 device_id：ACL 规则由 mqttACL 按 client 身份在代码里推导，不额外存字段。
-type mqttTokenExtras struct {
-	deviceID string
-}
-
 // mqttClientAttrs 把 client 登记的设备标识映射成 EMQX 客户端属性。
-// device_id 为空表示该 client 不用于 MQTT 授权，不写这个 claim。
+// EMQX 6.x 会读取 JWT 的 client_attrs claim，授权规则里用 ${client_attrs.device_id}
+// 引用；device_id 为空表示该 client 不用于 MQTT 授权，不写这个 claim。
 func mqttClientAttrs(deviceID string) map[string]string {
 	if deviceID == "" {
 		return nil
 	}
 	return map[string]string{"device_id": deviceID}
-}
-
-// mqttACL 按 client 身份推导 MQTT 权限。角色由 client_id 决定，设备范围由
-// device_id 决定，两者都已在 client 表里，不引入额外字段。
-//
-// console 是服务端，需要收集所有设备的数据，给通配读取权限；规则放它前面是因为
-// 服务端 client 没有 device_id，不能落在下面的空值检查之后。
-func mqttACL(clientID, deviceID string) []jwtACLEntry {
-	switch {
-	case clientID == "console":
-		return []jwtACLEntry{
-			{Permission: "allow", Action: "all", Topic: "device/+/#"},
-			{Permission: "allow", Action: "all", Topic: "pi/+/metrics"},
-			{Permission: "allow", Action: "all", Topic: "sms/+/#"},
-		}
-	case deviceID == "":
-		return nil
-	case clientID == "pi-reporter" || strings.HasPrefix(clientID, "pi-"):
-		return []jwtACLEntry{
-			{Permission: "allow", Action: "publish", Topic: "pi/" + deviceID + "/metrics"},
-		}
-	case clientID == "sms-agent" || strings.HasPrefix(clientID, "sms-"):
-		return []jwtACLEntry{
-			{Permission: "allow", Action: "subscribe", Topic: "sms/+/collector/cmd"},
-			{Permission: "allow", Action: "subscribe", Topic: "device/" + deviceID + "/cmd/#"},
-			{Permission: "allow", Action: "publish", Topic: "device/" + deviceID + "/event/#"},
-		}
-	default:
-		return nil
-	}
 }
 
 // signAccessToken 签一枚 RS256 JWT。
@@ -140,9 +96,9 @@ func mqttACL(clientID, deviceID string) []jwtACLEntry {
 // aud 是 RFC 8707 的资源标识；为空则不写该 claim——此时 token 未绑定资源，
 // 需要 aud 的资源服务器会拒收，这是预期行为而不是缺陷。
 //
-// clientAttrs 写进 client_attrs claim（EMQX 6.x 的客户端属性），acl 写进 acl claim
-// （认证器返回的授权规则）；两者为空则不写对应 claim。
-func (o *OAuth2Service) signAccessToken(ctx context.Context, clientID string, userID int64, scope, audience, jti string, clientAttrs map[string]string, acl []jwtACLEntry, issuedAt, expires time.Time) (string, error) {
+// clientAttrs 写进 client_attrs claim（EMQX 6.x 的客户端属性），供资源服务器
+// 用 ${client_attrs.xxx} 组装主题；为空则不写。
+func (o *OAuth2Service) signAccessToken(ctx context.Context, clientID string, userID int64, scope, audience, jti string, clientAttrs map[string]string, issuedAt, expires time.Time) (string, error) {
 	key, kid, err := DefaultOIDCService().getRSAPrivateKey(ctx, jwkPurposeAccessToken)
 	if err != nil {
 		return "", err
@@ -169,9 +125,6 @@ func (o *OAuth2Service) signAccessToken(ctx context.Context, clientID string, us
 	}
 	if len(clientAttrs) > 0 {
 		payload["client_attrs"] = clientAttrs
-	}
-	if len(acl) > 0 {
-		payload["acl"] = acl
 	}
 	return signJWT(key, kid, AccessTokenJWTType, payload)
 }
