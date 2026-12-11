@@ -617,7 +617,13 @@ func (o *OAuth2Service) handleClientCredentialsGrant(ctx context.Context, req *d
 	if err != nil {
 		return nil, err
 	}
-	scope := pgtype.Text{String: req.Scope, Valid: req.Scope != ""}
+	// RFC 6749 §4.4.2：请求未指定 scope 时，授予 client 登记的范围。不回落会让
+	// 机器身份的 JWT 里 scope/acl 全空，资源服务器（EMQX）无从授权。
+	scopeText := req.Scope
+	if scopeText == "" {
+		scopeText = clientScopeOrDefault(client.Scopes)
+	}
+	scope := pgtype.Text{String: scopeText, Valid: scopeText != ""}
 	audience, err := normalizeResource(req.Resource)
 	if err != nil {
 		return nil, err
@@ -630,8 +636,27 @@ func (o *OAuth2Service) handleClientCredentialsGrant(ctx context.Context, req *d
 		AccessToken: accessToken,
 		TokenType:   "Bearer",
 		ExpiresIn:   accessTTL,
-		Scope:       req.Scope,
+		Scope:       scopeText,
 	}, nil
+}
+
+// clientScopeOrDefault 返回该 client 登记的 scope（空格分隔）。
+//
+// 与 AuthorizedClient.DefaultScope 的区别：这里不套用全局默认。全局默认是面向
+// 用户授权的 OIDC scope，机器身份（client_credentials）凭默认值拿到 openid 之类
+// 既无意义，又会污染后续的 scope→权限映射。
+func clientScopeOrDefault(scopesJSON string) string {
+	var scopes []string
+	if err := json.Unmarshal([]byte(scopesJSON), &scopes); err != nil {
+		return ""
+	}
+	out := make([]string, 0, len(scopes))
+	for _, s := range scopes {
+		if v := strings.TrimSpace(s); v != "" {
+			out = append(out, v)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 // handleTokenExchangeGrant 实现 RFC 8693 token exchange：用一枚已有凭据
