@@ -240,7 +240,7 @@ OAuth2 / OIDC：
 | `REDIS_ADDR` | 可选 | `OAUTH2_TOKEN_CACHE=redis` 时必需 |
 | `REDIS_DB` / `REDIS_PASSWORD` | 可选 | Redis 库序号（默认 0）与密码 |
 | `OAUTH2_TOKEN_CACHE` | 可选 | 设为 `redis` 启用 token 只读缓存；配了但连不上会直接启动失败，不静默退化 |
-| `EMQX_AUTH_KEY` / `EMQX_DEVICE_CREDENTIALS` | 仅 MQTT | EMQX 回调签名密钥、常驻设备静态凭据（`clientid:secret`，逗号分隔） |
+| `EMQX_AUTH_KEY` | 仅 MQTT | EMQX 回调签名密钥（`X-Emqx-Key` 头校验） |
 | `DEPLOY_HOST` | 仅 `make deploy` | `user@host` |
 
 ## 接入第三方 MCP 客户端

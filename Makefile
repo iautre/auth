@@ -124,7 +124,6 @@ restart: check-server
 			-e DATABASE_DSN="$(DATABASE_DSN)" \
 			-e REDIS_ADDR=redis:6379 \
 			-e EMQX_AUTH_KEY=$(EMQX_AUTH_KEY) \
-			-e EMQX_DEVICE_CREDENTIALS="$(EMQX_DEVICE_CREDENTIALS)" \
 			$(IMG):latest \
 	'
 	@echo ">>> 容器已启动，查看日志:"
