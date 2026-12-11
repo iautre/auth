@@ -70,6 +70,8 @@ github.com/hashicorp/golang-lru/v2 v2.0.7 h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs
 github.com/hashicorp/golang-lru/v2 v2.0.7/go.mod h1:QeFd9opnmA6QUJc5vARoKUSoFhyfM2/ZepoAG6RGpeM=
 github.com/iautre/gowk v0.0.0-20261210081656-5090f349eaae h1:2tF8wUUiUGxWxSa62vngpaKHDDKPRLpSZoeGv2Zedsc=
 github.com/iautre/gowk v0.0.0-20261210081656-5090f349eaae/go.mod h1:ijSywxXDz/gz7hkUa1PoXA3gflttxzyFMT/SrsMVdew=
+github.com/iautre/gowk v0.0.0-20261211144115-0dbdfeeb656d h1:KQ1EFb3W0vwAxRbsK+joPLRxu+duYaitbdMUJinMGtk=
+github.com/iautre/gowk v0.0.0-20261211144115-0dbdfeeb656d/go.mod h1:ijSywxXDz/gz7hkUa1PoXA3gflttxzyFMT/SrsMVdew=
 github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=
 github.com/jackc/pgpassfile v1.0.0/go.mod h1:CEx0iS5ambNFdcRtxPj5JhEz+xB6uRky5eyVu/W2HEg=
 github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 h1:iCEnooe7UlwOQYpKFhBabPMi4aNAfoODPEFNiAnClxo=
